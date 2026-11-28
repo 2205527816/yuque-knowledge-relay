@@ -280,21 +280,19 @@ func composeExplanation(term, context string, baike *BaikeResult, bing []BingRow
 		runes = runes[:300]
 	}
 	messages := []map[string]string{
-		{"role": "system", "content": "你是术语释义编辑。只输出一条释义，不要输出其他内容。"},
-		{"role": "user", "content": "术语：" + term + "\n" +
-			"原文上下文：" + string(runes) + "\n" +
-			"百度百科摘要：" + baikeText + "\n" +
-			"Bing 搜索结果：\n" + bingText + "\n\n" +
-			"请写一条 40 到 120 字的中文释义：结合上下文选择义项，" +
-			"必要时用“（此处指……）”限定；客观具体；" +
-			"不要写“本文”“根据百度百科”等套话；不要换行、引号或角标。"},
+		{"role": "system", "content": configuredPrompt(cfg.Prompts.ExplainSystem, defaultExplainSystem)},
+		{"role": "user", "content": renderPromptTemplate(configuredPrompt(cfg.Prompts.ExplainUser, defaultExplainUser), map[string]string{
+			"term":        term,
+			"context":     string(runes),
+			"wiki_text":   baikeText,
+			"google_text": bingText,
+		})},
 	}
 	text, err := llm.Chat(messages, "", 0.2)
 	if err != nil {
 		return "", err
 	}
 	text = reExplainPref.ReplaceAllString(squash(text), "")
-	// shortcut: 模型偶尔超字数时硬截断，后续改成结构化长度约束。
 	r := []rune(text)
 	if len(r) > 200 {
 		text = strings.TrimRight(string(r[:200]), "，。；、") + "。"
@@ -304,9 +302,13 @@ func composeExplanation(term, context string, baike *BaikeResult, bing []BingRow
 
 // explainOne 先查 glossary 缓存，再联网检索并用模型综合。
 func explainOne(db *sql.DB, term, context string, libraryID sql.NullInt64, llm *LLM, useCache bool) (string, map[string]any, bool, error) {
+	return explainOneForOwner(db, 0, term, context, libraryID, llm, useCache)
+}
+
+func explainOneForOwner(db *sql.DB, ownerID int64, term, context string, libraryID sql.NullInt64, llm *LLM, useCache bool) (string, map[string]any, bool, error) {
 	if useCache {
 		var explanation, sourcesJSON string
-		err := db.QueryRow("SELECT explanation, COALESCE(sources_json,'{}') FROM glossary WHERE term=? AND library_id=?", term, libraryID).
+		err := db.QueryRow("SELECT explanation, COALESCE(sources_json,'{}') FROM glossary WHERE owner_id=? AND term=? AND library_id=?", ownerID, term, libraryID).
 			Scan(&explanation, &sourcesJSON)
 		if err == nil && explanation != "" {
 			sources := map[string]any{}
@@ -335,10 +337,14 @@ func explainOne(db *sql.DB, term, context string, libraryID sql.NullInt64, llm *
 }
 
 func saveGlossary(db *sql.DB, term string, libraryID sql.NullInt64, explanation string, sources map[string]any) {
+	saveGlossaryForOwner(db, 0, term, libraryID, explanation, sources)
+}
+
+func saveGlossaryForOwner(db *sql.DB, ownerID int64, term string, libraryID sql.NullInt64, explanation string, sources map[string]any) {
 	raw, _ := json.Marshal(sources)
-	db.Exec(`INSERT INTO glossary (term, library_id, explanation, sources_json, updated_at)
-		VALUES (?, ?, ?, ?, datetime('now'))
-		ON CONFLICT(term, library_id) DO UPDATE SET
+	db.Exec(`INSERT INTO glossary (owner_id, term, library_id, explanation, sources_json, updated_at)
+		VALUES (?, ?, ?, ?, ?, datetime('now'))
+		ON CONFLICT(owner_id, term, library_id) DO UPDATE SET
 		explanation=excluded.explanation, sources_json=excluded.sources_json, updated_at=datetime('now')`,
-		term, libraryID, explanation, string(raw))
+		ownerID, term, libraryID, explanation, string(raw))
 }

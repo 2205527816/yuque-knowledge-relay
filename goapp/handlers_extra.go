@@ -62,7 +62,7 @@ func changeLibrary(db *sql.DB, c Config, docID, newLibID int64) (string, error) 
 			}
 		}
 	}
-	status := "created"
+	status := "terms_ready"
 	if wasWritten {
 		status = "written"
 	} else if n, _ := db.Query("SELECT COUNT(*) FROM terms WHERE document_id=?", docID); n != nil {
@@ -85,6 +85,9 @@ func changeLibrary(db *sql.DB, c Config, docID, newLibID int64) (string, error) 
 func libraryHandler(db *sql.DB, c Config) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if _, ok := requireOwnedDocument(db, r, w, id); !ok {
+			return
+		}
 		libID, _ := strconv.ParseInt(r.FormValue("library_id"), 10, 64)
 		if libID == 0 {
 			redirect(w, r, fmt.Sprintf("/docs/%d", id), "", "请选择知识库")
@@ -106,6 +109,16 @@ func libraryHandler(db *sql.DB, c Config) http.HandlerFunc {
 // simpreadHandler 接收 SimpRead Webhook：JSON（content/html/markdown）或原始正文。
 func simpreadHandler(db *sql.DB, c Config) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		user, valid := webhookUser(db, r)
+		if !valid {
+			user, valid = legacyIngestUser(db, r)
+		}
+		if !valid {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusUnauthorized)
+			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "invalid ingest key"})
+			return
+		}
 		raw, err := io.ReadAll(io.LimitReader(r.Body, 10<<20))
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
@@ -164,7 +177,7 @@ func simpreadHandler(db *sql.DB, c Config) http.HandlerFunc {
 			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "write"})
 			return
 		}
-		batchID := startBatchWithSource(db, c, []string{path}, "simpread")
+		batchID := startBatchWithSourceOwner(db, c, []string{path}, "simpread", user.ID)
 		json.NewEncoder(w).Encode(map[string]any{"ok": true, "file": name, "batch_id": batchID})
 	}
 }

@@ -1,0 +1,84 @@
+{{define "title"}}{{.Title}}{{end}}
+{{define "content"}}
+<section class="admin-intro">
+  <p class="admin-eyebrow">SETTINGS</p>
+  <h1>模型与提示词</h1>
+  <p>配置知识库处理使用的模型连接，以及抽词和释义的运行时提示词。</p>
+</section>
+
+<form method="post" action="/admin/settings" class="admin-form">
+  <div class="admin-grid admin-grid-settings">
+    <section class="admin-card">
+      <div class="admin-card-heading">
+        <div><p class="admin-section-kicker">01</p><h2>模型连接</h2></div>
+        <span class="admin-status-dot" aria-hidden="true"></span>
+      </div>
+      <p class="admin-card-description">使用 OpenAI 兼容接口连接分类、抽词和释义模型。</p>
+      <div class="admin-field">
+        <label for="provider">Provider</label>
+        <input id="provider" name="provider" value="{{.Runtime.Provider}}" autocomplete="off">
+      </div>
+      <div class="admin-field">
+        <label for="base-url">Base URL</label>
+        <input id="base-url" name="base_url" value="{{.Runtime.BaseURL}}" required autocomplete="url">
+      </div>
+      <div class="admin-field-row">
+        <div class="admin-field">
+          <label for="classify-model">分类模型</label>
+          <input id="classify-model" name="classify_model" value="{{.Runtime.ClassifyModel}}" required>
+        </div>
+        <div class="admin-field">
+          <label for="explain-model">抽词与释义模型</label>
+          <input id="explain-model" name="explain_model" value="{{.Runtime.ExplainModel}}" required>
+        </div>
+      </div>
+      <div class="admin-field">
+        <label for="api-key">API Key</label>
+        <input id="api-key" name="api_key" type="password" autocomplete="new-password" placeholder="{{if .Runtime.APIKeyConfigured}}已配置，留空保持原值{{else}}未配置{{end}}">
+        <p class="admin-help">保存后只显示配置状态，密钥以加密形式保存。</p>
+      </div>
+    </section>
+
+    <section class="admin-card">
+      <div class="admin-card-heading">
+        <div><p class="admin-section-kicker">02</p><h2>抽词提示词</h2></div>
+        <span class="admin-pill">抽词</span>
+      </div>
+      <p class="admin-card-description">控制候选词的识别范围与输出格式。分类库提示词仍由项目档案管理。</p>
+      <div class="admin-field">
+        <label for="terms-system">系统提示词</label>
+        <textarea id="terms-system" name="terms_system" rows="7">{{.Runtime.TermsSystem}}</textarea>
+      </div>
+      <div class="admin-field">
+        <label for="terms-user">业务提示词模板</label>
+        <textarea id="terms-user" name="terms_user" rows="10">{{.Runtime.TermsUser}}</textarea>
+        <p class="admin-help">可用占位符：title、body、count、body_chars。</p>
+      </div>
+    </section>
+
+    <section class="admin-card admin-card-wide">
+      <div class="admin-card-heading">
+        <div><p class="admin-section-kicker">03</p><h2>释义提示词</h2></div>
+        <span class="admin-pill">受限模板</span>
+      </div>
+      <p class="admin-card-description">控制释义的语气、长度和资料使用方式。模型输出仍会经过程序校验。</p>
+      <div class="admin-field-row">
+        <div class="admin-field">
+          <label for="explain-system">系统提示词</label>
+          <textarea id="explain-system" name="explain_system" rows="9">{{.Runtime.ExplainSystem}}</textarea>
+        </div>
+        <div class="admin-field">
+          <label for="explain-user">业务提示词模板</label>
+          <textarea id="explain-user" name="explain_user" rows="9">{{.Runtime.ExplainUser}}</textarea>
+        </div>
+      </div>
+      <p class="admin-help">可用占位符：term、context、wiki_text、google_text。</p>
+    </section>
+  </div>
+  <div class="admin-form-actions">
+    <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+    <p>修改保存后，后续处理任务立即使用新配置。</p>
+    <button class="admin-button admin-button-primary" type="submit">保存配置</button>
+  </div>
+</form>
+{{end}}

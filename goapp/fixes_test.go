@@ -103,12 +103,12 @@ func TestPersistWriteKeepsForce(t *testing.T) {
 	}
 }
 
-// 失败时保留作业，达到上限才放弃。
+// 普通失败保留作业，达到上限才放弃。
 func TestWriteJobKeptOnFailure(t *testing.T) {
 	db := testDB(t)
 	id := seedDoc(t, db, "机器学习很重要。")
 	db.Exec("UPDATE documents SET yuque_doc_id=100 WHERE id=?", id)
-	stub := &pipeStub{remote: RemoteDoc{ID: 100, Format: "lake"}}
+	stub := &pipeStub{remote: RemoteDoc{ID: 100, Format: "markdown", Body: nil}, updateErr: &YuqueError{"模拟网络失败"}}
 	withStub(t, stub)
 	resetWriteWorker()
 	startWriteWorker(db, testConfig())
@@ -124,7 +124,33 @@ func TestWriteJobKeptOnFailure(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatal("失败后作业未保留")
+	t.Fatal("普通失败后作业未保留")
+}
+
+// 冲突是终态：立即出队，不再占用待写回计数，也不自动重试。
+func TestWriteJobConflictCleared(t *testing.T) {
+	db := testDB(t)
+	id := seedDoc(t, db, "机器学习很重要。")
+	db.Exec("UPDATE documents SET yuque_doc_id=100 WHERE id=?", id)
+	stub := &pipeStub{remote: RemoteDoc{ID: 100, Format: "lake"}}
+	withStub(t, stub)
+	resetWriteWorker()
+	startWriteWorker(db, testConfig())
+	persistWrite(db, id, false)
+	enqueueWrite(writeJob{docID: id})
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if pendingWriteCount(db) == 0 {
+			doc, _ := getDocument(db, id)
+			if doc.Status != "failed" {
+				t.Fatalf("冲突后文章状态应为 failed，实际为 %s", doc.Status)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("冲突后作业仍留在队列")
 }
 
 // 成功写回后清掉作业行。

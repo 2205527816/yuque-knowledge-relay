@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         简悦 → 知识库中转（云端 API）
 // @namespace    local.kb-relay.cloud
-// @version      2.0.0
-// @description  在简悦阅读模式下，先按 s r 进入快捷键操作模式，再按 z z 把当前文章提交到云端知识库中转站
+// @version      3.0.0
+// @description  在简悦阅读模式下按 s r、z z，通过 HTTPS 提交文章到知识库中转站
 // @author       local
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
-// @connect      relay.example.com
+// @connect      your-relay.example.com
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -14,8 +14,9 @@
   'use strict';
 
   // 公网中转接口；令牌对应服务器 nginx 的 X-Ingest-Key
-  const ENDPOINT = 'https://relay.example.com/ingest/simpread';
-  const INGEST_KEY = '换成你自己的随机串'; // 需与反向代理里的 X-Ingest-Key 一致
+  const ENDPOINT = 'https://your-relay.example.com/ingest/simpread';
+  const INGEST_KEY = 'PASTE_YOUR_INGEST_KEY_HERE';
+
 
   // 两键序列的有效间隔（毫秒）
   const SEQ_TIMEOUT = 1000;
@@ -149,38 +150,29 @@
       return;
     }
 
-    function post(url, headers, next) {
-      GM_xmlhttpRequest({
-        method: 'POST',
-        url: url,
-        headers: headers,
-        data: JSON.stringify(payload),
-        timeout: 20000,
-        onload: function (res) {
-          if (res.status >= 200 && res.status < 300) {
-            let file = '';
-            try { file = JSON.parse(res.responseText).file || ''; } catch (e) {}
-            done(true, file ? ('已提交：' + file) : '已提交到知识库中转。');
-          } else if (res.status === 401) {
-            done(false, '接口令牌无效，请检查脚本里的 X-Ingest-Key。');
-          } else if (next && (res.status >= 500 || res.status === 429)) {
-            next();
-          } else {
-            done(false, 'HTTP ' + res.status + ' ' + String(res.responseText || '').slice(0, 120));
-          }
-        },
-        onerror: function () {
-          if (next) next(); else done(false, '无法连接中转接口。');
-        },
-        ontimeout: function () {
-          if (next) next(); else done(false, '请求超时，请稍后重试。');
+    GM_xmlhttpRequest({
+      method: 'POST',
+      url: ENDPOINT,
+      headers: { 'Content-Type': 'application/json', 'X-Ingest-Key': INGEST_KEY },
+      data: JSON.stringify(payload),
+      timeout: 20000,
+      onload: function (res) {
+        if (res.status >= 200 && res.status < 300) {
+          let file = '';
+          try { file = JSON.parse(res.responseText).file || ''; } catch (e) {}
+          done(true, file ? ('已提交：' + file) : '已提交到知识库中转。');
+        } else if (res.status === 401) {
+          done(false, '接口令牌无效，请检查脚本里的 X-Ingest-Key。');
+        } else {
+          done(false, 'HTTP ' + res.status + ' ' + String(res.responseText || '').slice(0, 120));
         }
-      });
-    }
-
-    const keyHeaders = { 'Content-Type': 'application/json', 'X-Ingest-Key': INGEST_KEY };
-    post(ENDPOINT, keyHeaders, function () {
-      done(false, '无法连接中转接口，请检查域名与网络后重试。');
+      },
+      onerror: function () {
+        done(false, '公网 HTTPS 接口不可达，请检查网络后重试。');
+      },
+      ontimeout: function () {
+        done(false, '公网 HTTPS 请求超时，请稍后重试。');
+      }
     });
   }
 

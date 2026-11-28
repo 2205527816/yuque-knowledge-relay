@@ -63,11 +63,11 @@ func toViewTerm(t Term) viewTerm {
 	return v
 }
 
-func docQueuePosition(db *sql.DB, docID int64) docProgress {
+func docQueuePosition(db *sql.DB, docID, owner int64) docProgress {
 	rows, err := db.Query(`SELECT d.id, d.status, d.library_id,
 		(SELECT COUNT(*) FROM terms t WHERE t.document_id=d.id),
 		(SELECT COUNT(*) FROM terms t WHERE t.document_id=d.id AND TRIM(COALESCE(t.explanation,'')) <> '')
-		FROM documents d WHERE d.retention_status='active' ORDER BY d.id`)
+		FROM documents d WHERE d.owner_id=? AND d.retention_status='active' ORDER BY d.id`, owner)
 	if err != nil {
 		return docProgress{}
 	}
@@ -115,12 +115,12 @@ func docHandler(db *sql.DB) http.HandlerFunc {
 			http.NotFound(w, r)
 			return
 		}
-		doc, err := getDocument(db, id)
-		if err != nil {
-			http.NotFound(w, r)
+		doc, ok := requireOwnedDocument(db, r, w, id)
+		if !ok {
 			return
 		}
 		libs, _ := listLibraries(db)
+		doc.Badge = rowStatus(doc)
 		data := pageData{
 			Title:     doc.Title,
 			Msg:       r.URL.Query().Get("msg"),
@@ -152,7 +152,7 @@ func docHandler(db *sql.DB) http.HandlerFunc {
 		} else {
 			data.Preview = markdownToHTML(withSourceCite(doc.RawMD, doc.SourceURL), doc.SourceURL)
 		}
-		data.DocProgress = docQueuePosition(db, id)
+		data.DocProgress = docQueuePosition(db, id, ownerID(r))
 		if doc.ScoresJSON != "" {
 			var scores map[string]float64
 			if json.Unmarshal([]byte(doc.ScoresJSON), &scores) == nil {
@@ -162,7 +162,7 @@ func docHandler(db *sql.DB) http.HandlerFunc {
 				sort.Slice(data.ScoreItems, func(i, j int) bool { return data.ScoreItems[i].Score > data.ScoreItems[j].Score })
 			}
 		}
-		render(w, "doc", data)
+		renderRequest(w, r, "doc", data)
 	}
 }
 
@@ -173,7 +173,7 @@ func librariesHandler(db *sql.DB) http.HandlerFunc {
 			http.Error(w, "数据库错误", 500)
 			return
 		}
-		render(w, "libraries", pageData{
+		renderRequest(w, r, "libraries", pageData{
 			Title:     "知识库 · 知识库中转站",
 			Msg:       r.URL.Query().Get("msg"),
 			Error:     r.URL.Query().Get("error"),
@@ -192,6 +192,6 @@ func iconsHandler() http.HandlerFunc {
 		{"品牌", []iconItem{{"logo", "知识库"}}},
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		render(w, "icons", pageData{Title: "图标样张 · 知识库中转站", IconGroups: groups})
+		renderRequest(w, r, "icons", pageData{Title: "图标样张 · 知识库中转站", IconGroups: groups})
 	}
 }

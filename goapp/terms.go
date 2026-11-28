@@ -24,12 +24,14 @@ func termsMessages(title, body string, count int, bodyChars int) []map[string]st
 	if len(runes) > bodyChars {
 		runes = runes[:bodyChars]
 	}
-	user := "文章标题：" + title + "\n\n文章正文：\n" + string(runes) + "\n\n" +
-		"请给出最多 " + itoa(count) + " 个候选词。输出格式：\n" +
-		`{"terms":[{"term":"原词","type":"术语","importance":0.00,"context_sentence":"所在原句"}]}` + "\n" +
-		"importance 为 0 到 1；term 不要改写、不要加引号；按重要度从高到低排列。"
+	user := renderPromptTemplate(configuredPrompt(cfg.Prompts.TermsUser, defaultTermsUser), map[string]string{
+		"title":      title,
+		"body":       string(runes),
+		"count":      itoa(count),
+		"body_chars": itoa(bodyChars),
+	})
 	return []map[string]string{
-		{"role": "system", "content": termsSystem},
+		{"role": "system", "content": configuredPrompt(cfg.Prompts.TermsSystem, defaultTermsSystem)},
 		{"role": "user", "content": user},
 	}
 }

@@ -8,14 +8,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ConfigLibrary 是 config.yaml 中 libraries 的一项。
-type ConfigLibrary struct {
-	Name       string  `yaml:"name"`
-	Namespace  string  `yaml:"namespace"`
-	Slug       string  `yaml:"slug"`
-	Multiplier float64 `yaml:"multiplier"`
-}
-
 // Config 对应 config.yaml，只保留 Go 侧实际用到的字段。
 type Config struct {
 	Yuque struct {
@@ -26,11 +18,18 @@ type Config struct {
 		Ctoken         string `yaml:"ctoken"`
 	} `yaml:"yuque"`
 	LLM struct {
+		Provider      string `yaml:"provider"`
 		BaseURL       string `yaml:"base_url"`
 		APIKey        string `yaml:"api_key"`
 		ClassifyModel string `yaml:"classify_model"`
 		ExplainModel  string `yaml:"explain_model"`
 	} `yaml:"llm"`
+	Prompts struct {
+		TermsSystem   string `yaml:"terms_system"`
+		TermsUser     string `yaml:"terms_user"`
+		ExplainSystem string `yaml:"explain_system"`
+		ExplainUser   string `yaml:"explain_user"`
+	} `yaml:"prompts"`
 	Limits struct {
 		Density float64 `yaml:"density"`
 		Floor   int     `yaml:"floor"`
@@ -51,7 +50,12 @@ type Config struct {
 	Retention             struct {
 		AutoArchiveWritten bool `yaml:"auto_archive_written"`
 	} `yaml:"retention"`
-	Libraries []ConfigLibrary `yaml:"libraries"`
+	Libraries []struct {
+		Name       string  `yaml:"name"`
+		Namespace  string  `yaml:"namespace"`
+		Slug       string  `yaml:"slug"`
+		Multiplier float64 `yaml:"multiplier"`
+	} `yaml:"libraries"`
 	Backup map[string]any `yaml:"backup"`
 }
 
@@ -89,7 +93,7 @@ func loadConfig() (Config, error) {
 		c.Yuque.BaseURL = "https://www.yuque.com/api/v2"
 	}
 	if c.LLM.BaseURL == "" {
-		c.LLM.BaseURL = "https://api.openai.com/v1"
+		c.LLM.BaseURL = "http://20.255.58.42/v1"
 	}
 	if c.Classify.Threshold == 0 {
 		c.Classify.Threshold = 0.5

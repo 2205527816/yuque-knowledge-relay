@@ -35,9 +35,18 @@ func isSlugExists(err error) bool {
 	return strings.Contains(msg, "slug_exists") || strings.Contains(msg, "slug already exists")
 }
 
+func isNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.TrimSpace(err.Error())
+	return strings.HasPrefix(msg, "404 ") || strings.Contains(msg, `"status":404`) || strings.Contains(msg, `"status": 404`)
+}
+
 func findOrCreateDoc(client YuqueClient, ns, repo, title, body, slug string) (DocRef, error) {
 	ref, err := client.CreateDoc(ns, repo, title, body, slug)
 	if err == nil {
+		ref.Created = true
 		return ref, nil
 	}
 	if !isSlugExists(err) {
@@ -83,36 +92,48 @@ func createDoc(db *sql.DB, c Config, docID int64) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	id, _, err := createDocWithBodyResult(db, c, docID, withSourceCite(doc.RawMD, doc.SourceURL))
+	return id, err
+}
+
+// createDocWithBodyResult 用指定正文建档，并返回是否真正创建了新文档。
+// 这让最终写回可以避免对新文档重复 PUT。
+func createDocWithBodyResult(db *sql.DB, c Config, docID int64, body string) (int64, bool, error) {
+	doc, err := getDocument(db, docID)
+	if err != nil {
+		return 0, false, err
+	}
 	if doc.YuqueDocID.Valid {
-		return doc.YuqueDocID.Int64, nil
+		return doc.YuqueDocID.Int64, false, nil
 	}
 	if !doc.LibraryID.Valid {
-		return 0, fmt.Errorf("文档未分类")
+		return 0, false, fmt.Errorf("文档未分类")
 	}
 	lib, err := getLibrary(db, doc.LibraryID.Int64)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if lib.Namespace == "" || lib.Slug == "" {
-		return 0, &YuqueError{"库「" + lib.Name + "」未配置 namespace/slug"}
+		return 0, false, &YuqueError{"库「" + lib.Name + "」未配置 namespace/slug"}
 	}
 	client := clientsFor(c)
 	if client == nil {
-		return 0, &YuqueError{"未配置语雀 token"}
+		return 0, false, &YuqueError{"未配置语雀 token"}
 	}
-	ref, err := findOrCreateDoc(client, lib.Namespace, lib.Slug, doc.Title, withSourceCite(doc.RawMD, doc.SourceURL), "kb-"+shortHash(doc.ContentHash))
+	ref, err := findOrCreateDoc(client, lib.Namespace, lib.Slug, doc.Title, body, "kb-"+shortHash(doc.ContentHash))
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if ref.ID <= 0 {
-		return 0, &YuqueError{"语雀返回了空文档 ID"}
+		return 0, false, &YuqueError{"语雀返回了空文档 ID"}
 	}
 	status := "created"
 	if isPending(c, lib) {
 		status = "pending_class"
 	}
-	if _, err := db.Exec("UPDATE documents SET yuque_doc_id=?, status=? WHERE id=?", ref.ID, status, docID); err != nil {
-		return 0, err
+	if _, err := db.Exec("UPDATE documents SET yuque_doc_id=?, yuque_body_hash=?, status=? WHERE id=?",
+		ref.ID, contentHash(body), status, docID); err != nil {
+		return 0, false, err
 	}
 	addEvent(db, docID, "created", map[string]any{"library": lib.Name, "doc_id": ref.ID})
 	if remote, err := client.GetDoc(lib.Namespace, lib.Slug, ref.ID); err == nil && remote.Body != nil {
@@ -121,7 +142,7 @@ func createDoc(db *sql.DB, c Config, docID int64) (int64, error) {
 	if note := ensureTOC(client, lib, ref.ID, false); note != "" {
 		addEvent(db, docID, "toc_failed", map[string]any{"error": note})
 	}
-	return ref.ID, nil
+	return ref.ID, ref.Created, nil
 }
 
 // writeBack 渲染 → 冲突检查 → 更新语雀 → 回读 → 保存 glossary → 兜底目录。
@@ -133,13 +154,8 @@ func writeBack(db *sql.DB, c Config, docID int64, anns []Annotation, force bool)
 	if err != nil {
 		return nil, err
 	}
-	if !doc.YuqueDocID.Valid {
-		if _, err := createDoc(db, c, docID); err != nil {
-			return nil, err
-		}
-		if doc, err = getDocument(db, docID); err != nil {
-			return nil, err
-		}
+	if !doc.LibraryID.Valid {
+		return nil, fmt.Errorf("文档未分类")
 	}
 	lib, err := getLibrary(db, doc.LibraryID.Int64)
 	if err != nil {
@@ -162,17 +178,35 @@ func writeBack(db *sql.DB, c Config, docID int64, anns []Annotation, force bool)
 	}
 	rendered, missing := renderMarkdown(withSourceCite(doc.RawMD, doc.SourceURL), active, c.AnnotateFirstParaOnly)
 
-	remote, err := client.GetDoc(lib.Namespace, lib.Slug, doc.YuqueDocID.Int64)
-	if err != nil {
-		return nil, err
-	}
-	if remote.Format != "" && remote.Format != "markdown" && !force {
-		return nil, &YuqueConflict{"远端文档已转为 lake 格式，确认后可强制覆盖"}
-	}
-	if doc.YuqueBodyHash.Valid && remote.Body != nil && contentHash(*remote.Body) != doc.YuqueBodyHash.String && !force {
-		return nil, &YuqueConflict{"远端正文已被修改，确认后可强制覆盖"}
+	needsCreate := !doc.YuqueDocID.Valid
+	if !needsCreate {
+		remote, getErr := client.GetDoc(lib.Namespace, lib.Slug, doc.YuqueDocID.Int64)
+		if getErr != nil {
+			if !isNotFound(getErr) {
+				return nil, getErr
+			}
+			// 远端被删除后，本地 ID 已失效，清空基线并按当前带注释正文重建。
+			oldDocID := doc.YuqueDocID.Int64
+			if _, dbErr := db.Exec("UPDATE documents SET yuque_doc_id=NULL, yuque_body_hash=NULL WHERE id=?", docID); dbErr != nil {
+				return nil, dbErr
+			}
+			if doc, err = getDocument(db, docID); err != nil {
+				return nil, err
+			}
+			addEvent(db, docID, "remote_missing", map[string]any{"old_doc_id": oldDocID})
+			needsCreate = true
+		} else {
+			if remote.Format != "" && remote.Format != "markdown" && !force {
+				return nil, &YuqueConflict{"远端文档已转为 lake 格式，确认后可强制覆盖"}
+			}
+			if doc.YuqueBodyHash.Valid && remote.Body != nil && contentHash(*remote.Body) != doc.YuqueBodyHash.String && !force {
+				return nil, &YuqueConflict{"远端正文已被修改，确认后可强制覆盖"}
+			}
+		}
 	}
 
+	rendered, imageNotes := localizeImages(c, doc, rendered)
+	warnings = append(warnings, imageNotes...)
 	yuqueURL := fmt.Sprintf("https://www.yuque.com/%s/%s/kb-%s", lib.Namespace, lib.Slug, shortHash(doc.ContentHash))
 	bk := backupConfig(c)
 	backupNote := ""
@@ -183,10 +217,6 @@ func writeBack(db *sql.DB, c Config, docID int64, anns []Annotation, force bool)
 		}
 		msg := fmt.Sprintf("GitHub 备份失败：%v", res["error"])
 		addEvent(db, docID, "backup_github", res)
-		if bk.Required {
-			backupNote = msg
-			return
-		}
 		backupNote = msg
 	}
 	if bk.Enabled && bk.Order != "after" {
@@ -195,11 +225,22 @@ func writeBack(db *sql.DB, c Config, docID int64, anns []Annotation, force bool)
 			return nil, &YuqueError{backupNote}
 		}
 	}
+	createdNew := false
+	if needsCreate {
+		var createErr error
+		_, createdNew, createErr = createDocWithBodyResult(db, c, docID, rendered)
+		if createErr != nil {
+			return nil, createErr
+		}
+		if doc, err = getDocument(db, docID); err != nil {
+			return nil, err
+		}
+	}
 
-	rendered, imageNotes := localizeImages(c, doc, rendered)
-	warnings = append(warnings, imageNotes...)
-	if err := client.UpdateDoc(lib.Namespace, lib.Slug, doc.YuqueDocID.Int64, doc.Title, rendered); err != nil {
-		return nil, err
+	if !createdNew {
+		if err := client.UpdateDoc(lib.Namespace, lib.Slug, doc.YuqueDocID.Int64, doc.Title, rendered); err != nil {
+			return nil, err
+		}
 	}
 	if bk.Enabled && bk.Order == "after" {
 		runBackup()
@@ -209,7 +250,7 @@ func writeBack(db *sql.DB, c Config, docID int64, anns []Annotation, force bool)
 	}
 	note := ensureTOC(client, lib, doc.YuqueDocID.Int64, true)
 	for _, a := range active {
-		saveGlossary(db, a.Term, doc.LibraryID, a.Explanation, map[string]any{})
+		saveGlossaryForOwner(db, doc.OwnerID, a.Term, doc.LibraryID, a.Explanation, map[string]any{})
 	}
 	bodyHash := contentHash(rendered)
 	if latest, err := client.GetDoc(lib.Namespace, lib.Slug, doc.YuqueDocID.Int64); err == nil && latest.Body != nil && strings.TrimSpace(*latest.Body) != "" {

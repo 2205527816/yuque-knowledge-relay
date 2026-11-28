@@ -21,7 +21,8 @@ func isAuthError(err error) bool {
 }
 
 type DocRef struct {
-	ID int64 `json:"id"`
+	ID      int64 `json:"id"`
+	Created bool  `json:"-"`
 }
 
 type RemoteDoc struct {

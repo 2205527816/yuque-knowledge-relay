@@ -1,4 +1,4 @@
-{{define "title"}}{{.Doc.Title}} · 知识库中转站{{end}}
+﻿{{define "title"}}{{.Doc.Title}} · 知识库中转站{{end}}
 {{define "content"}}
 <section class="review-view view-transition" aria-labelledby="review-title">
   <nav class="breadcrumb" aria-label="当前位置"><a href="/">文章队列</a><span aria-hidden="true">/</span><span>审核文章</span></nav>
@@ -10,7 +10,7 @@
         <div class="review-meta">
           {{if .Library}}<a href="/libraries/{{.Library.ID}}/profile">{{.Library.Name}}</a>{{end}}
           <span>{{formatCount .Doc.Units}} 字</span>
-          <span class="row-status {{.Doc.Status}}">{{statusLabel .Doc.Status}}</span>
+          <span class="row-status {{.Doc.Status}}">{{statusLabel (rowStatus .Doc)}}</span>
           <span>{{retentionLabel .Doc.Retention}}</span>
           {{if .Doc.SourceURL}}<a href="{{.Doc.SourceURL}}" target="_blank" rel="noreferrer">打开原文 ↗</a>{{end}}
           {{if and .Doc.YuqueDocID.Valid .Library}}<a href="https://www.yuque.com/{{.Library.Namespace}}/{{.Library.Slug}}/kb-{{.HashShort}}" target="_blank" rel="noreferrer">打开语雀 ↗</a>{{end}}
@@ -21,6 +21,7 @@
     <div class="callout conflict-warning" role="alert">
       <span>{{if .Doc.Error.Valid}}{{.Doc.Error.String}}{{else}}远端正文有改动，请先核对语雀文档。{{end}}</span>
       <form method="post" action="/docs/{{.Doc.ID}}/write" data-confirm="强制覆盖会替换语雀上的整篇正文。确认继续？">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
         <input type="hidden" name="force" value="1">
         <button class="button danger small" type="submit">强制覆盖远端</button>
       </form>
@@ -29,6 +30,7 @@
   </header>
   <div class="review-tools">
     <form method="post" action="/docs/{{.Doc.ID}}/library" class="inline-settings">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
       <label for="review-library">归入知识库
         <select id="review-library" name="library_id" required>
           <option value="">选择知识库</option>
@@ -39,21 +41,26 @@
     </form>
     <div class="review-local-actions">
       {{if eq .Doc.Status "failed"}}
-      <form method="post" action="/docs/{{.Doc.ID}}/retry"><button type="submit" class="text-button">重试处理</button></form>
+      <form method="post" action="/docs/{{.Doc.ID}}/retry">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}"><button type="submit" class="text-button">重试处理</button></form>
       {{end}}
       {{if eq .Doc.Retention "active"}}
       <form method="post" action="/docs/{{.Doc.ID}}/retention">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
         <input type="hidden" name="retention_status" value="archived">
         <button type="submit" class="text-button">归档文章</button>
       </form>
       {{else}}
       <form method="post" action="/docs/{{.Doc.ID}}/retention">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
         <input type="hidden" name="retention_status" value="active">
         <button type="submit" class="text-button">恢复到进行中</button>
       </form>
       {{end}}
       {{if ne .Doc.Retention "trash"}}
       <form method="post" action="/docs/{{.Doc.ID}}/retention" data-confirm="移入回收站后仍可恢复，继续？">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
         <input type="hidden" name="retention_status" value="trash">
         <button type="submit" class="text-button">移入回收站</button>
       </form>
@@ -90,10 +97,16 @@
       <input type="range" class="review-scrollbar review-scrollbar-notes" min="0" max="100" step="any" value="0" aria-label="注释滚动位置" aria-controls="review-notes-scroll">
     </div>
     <aside class="annotation-column review-pane" id="annotation-column">
-      <div class="annotation-heading review-pane-head"><h2 id="review-notes-heading">注释词 <span id="term-selection-count"></span></h2></div>
+      <div class="annotation-heading review-pane-head">
+        <h2 id="review-notes-heading">注释词 <span id="term-selection-count"></span></h2>
+        {{if and .Terms (or (eq .Doc.Status "terms_ready") (eq .Doc.Status "pending_class"))}}
+        <button type="submit" form="terms-form" formaction="/docs/{{.Doc.ID}}/terms/double" class="button danger small term-double" title="按当前注释词数量补充同等数量的新词">倍增！</button>
+        {{end}}
+      </div>
       <div class="review-pane-scroll" id="review-notes-scroll" role="region" tabindex="0" aria-labelledby="review-notes-heading">
         <div class="review-pane-content">
           <form id="terms-form" method="post" action="/docs/{{.Doc.ID}}/write" data-doc-id="{{.Doc.ID}}">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
             {{if .Terms}}<div class="term-bulk"><button type="button" class="text-button" data-select-terms="yes">全选</button><button type="button" class="text-button" data-select-terms="no">全不选</button></div>{{end}}
             {{range .Terms}}
             <section class="term-card">
@@ -114,6 +127,7 @@
             {{end}}
           </form>
           <form method="post" action="/docs/{{.Doc.ID}}/terms/add" class="add-term-form">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
             <label for="new-term">手动添加词条</label>
             <div class="inline-settings"><input id="new-term" name="term" placeholder="如：路径依赖" required><button class="button small">添加并生成释义</button></div>
           </form>
@@ -127,7 +141,7 @@
       </div>
     </aside>
     <div class="review-resize-rail">
-      <div class="review-resize-handle" tabindex="0" role="slider" aria-label="调整正文和注释窗口" aria-description="上下方向键调整高度，左右方向键调整宽度" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Home End" aria-orientation="vertical" aria-controls="review-reader-scroll review-notes-scroll" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" title="上下拖动调整高度，左右拖动调整宽度"></div>
+      <div class="review-resize-handle" tabindex="0" role="slider" aria-label="调整正文和注释窗口" aria-description="上下方向键调整高度，左右方向键调整宽度" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Home End" aria-orientation="vertical" aria-controls="review-reader-scroll review-notes-scroll" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" title="上下拖动调整高度，左右拖动调整宽度"><svg class="review-resize-cloud" viewBox="0 0 52 28" aria-hidden="true" focusable="false"><path d="M9 8 C11 0 22 0 25 6 C31 3 37 9 33 15 C41 9 46 17 52 15 Q49 19 43 17 C35 18 33 26 23 26 Q16 26 12 22 C7 25 1 22 2 17 C-2 12 2 7 9 8 Z M11 10 C4 14 10 21 14 17 Q16 14 12 14 C16 11 18 17 15 19 C9 24 3 15 11 10 Z M30 14 C33 10 27 9 27 13 C28 22 39 9 46 15 C39 12 33 22 28 18 C22 14 28 6 32 11 Q33 13 30 14 Z" fill="currentColor" fill-rule="evenodd"></path></svg></div>
     </div>
   </div>
 </section>

@@ -15,6 +15,7 @@
       </div>
       <div class="rules-text" id="profile-reading">{{.ProfileHTML}}</div>
       <form method="post" action="/libraries/{{.Library.ID}}/profile" id="profile-form" hidden>
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
         <label class="visually-hidden" for="profile-content">分类档案 Markdown</label>
         <textarea id="profile-content" name="content" rows="24" class="profile-editor" required>{{.Profile}}</textarea>
         <div class="editor-actions"><span class="save-state">保存后版本号加一</span><button class="button primary" type="submit">保存档案</button></div>
@@ -24,6 +25,7 @@
     <aside class="settings-panel">
       <h2>知识库设置</h2>
       <form method="post" action="/libraries/{{.Library.ID}}">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
         <input type="hidden" name="return_profile" value="1">
         <label class="setting-row" for="multiplier">注释倍率 <input id="multiplier" type="number" name="multiplier" value="{{printf "%.1f" .Library.Multiplier}}" min="0.5" max="2" step="0.1" required></label>
         <p class="callout">倍率越高，候选注释词越多。</p>

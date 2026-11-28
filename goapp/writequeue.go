@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"log"
 	"sync"
 )
@@ -92,6 +93,12 @@ func startWriteWorker(db *sql.DB, c Config) {
 				if err != nil {
 					log.Printf("后台写回失败 doc=%d: %v", job.docID, err)
 					markFailed(db, job.docID, err)
+					// 冲突需要人工决定，不再占用队列、也不自动重试
+					var conflict *YuqueConflict
+					if errors.As(err, &conflict) {
+						clearPersistedWrite(db, job.docID)
+						continue
+					}
 					bumpWriteAttempt(db, job.docID)
 					continue
 				}

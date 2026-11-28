@@ -28,7 +28,7 @@
 
 - 想全自动、不审核就写回的人。写回会改动你在语雀里的正文，本项目刻意保留人工确认这一步。
 - 没有语雀账号或不愿配置语雀 API Token 的人。
-- 需要多人协作、权限管理、审计日志的团队场景。v1.0 是单用户本机/单机部署形态，**没有内置登录与鉴权**。
+- 需要完整团队审计、细粒度组织权限或高并发协作的场景。本项目提供账户和管理员后台，但仍建议按部署规模补充审计与运维监控。
 
 ---
 
@@ -161,7 +161,7 @@ cd goapp                    # 模板按相对路径读取，必须在 goapp 目�
 ../knowledge-relay -addr 127.0.0.1:8010 -root ..
 ```
 
-打开 `http://127.0.0.1:8010`。首次启动会自动建库建表，并把输入目录、归档目录准备好。
+打开 `http://127.0.0.1:8010`。首次启动会自动建库建表，并把输入目录、归档目录准备好。公网部署时，Go 应用自己处理浏览器 Basic Auth challenge，并在成功后建立 HttpOnly session 和 CSRF 状态。
 
 ### 6. 导入第一篇文章
 
@@ -187,15 +187,22 @@ cd goapp                    # 模板按相对路径读取，必须在 goapp 目�
 
 ## 接入简悦（SimpRead）
 
-1. 打开简悦设置 → 服务 → Webhook。
-2. 把 `scripts/simpread-webhook.example.json` 里的 URL 改成你的地址，`X-Ingest-Key` 换成你自己的随机串。
-3. 在简悦里触发导出，正文会以 HTML 形式 POST 到 `/ingest/simpread`，落到 `inbox/` 并自动开始处理。
+1. 管理员创建账户后，登录 `/account` 生成个人 Webhook token。
+2. 打开简悦设置 → 服务 → Webhook，把 `scripts/simpread-webhook.example.json` 的 URL 改成你的 HTTPS 地址，并把 `X-Ingest-Key` 设置为该账户的 token。
+3. 在简悦里触发导出，正文会以 HTML 形式 POST 到 `/ingest/simpread`，文章归属到 token 对应的账户。
+4. 也可以安装 `scripts/simpread-kb-relay.user.js`。发布版脚本只使用 HTTPS，需在本地填写自己的 endpoint 和 Webhook token。
 
-如果需要从其他设备推送，仓库里还有一份 Tampermonkey 用户脚本模板 `scripts/simpread-kb-relay.user.js`，把 `ENDPOINT` 和 `INGEST_KEY` 换成你自己的即可。
-
-> 提醒：v1.0 的 Go 服务本身**不校验** `X-Ingest-Key`，这个头只是给前置反向代理做鉴权用的。请务必按 [docs/DEPLOY.md](docs/DEPLOY.md) 放在需要认证的入口后面，否则任何人都能往你的收件箱推送文章。
+Go 应用会校验 `X-Ingest-Key`，旧版固定 token 可以通过部署环境变量兼容到指定管理员账户。不要把真实 token 提交到仓库。
 
 ---
+
+## 账户、后台与数据隔离
+
+- `KB_ADMIN_USERNAME` 和 `KB_ADMIN_PASSWORD` 只用于首次初始化管理员账户。
+- `KB_CONFIG_ENCRYPTION_KEY` 用于加密后台保存的模型 API Key，只放在部署环境。
+- `/admin/settings` 管理 Provider、Base URL、模型、API Key、抽词提示词和释义提示词。
+- `/admin/users` 管理普通用户。管理员页面使用独立模板，不改变文章队列的入口和视觉。
+- 文章、批次、词条、释义缓存和队列进度按账户 owner 隔离。
 
 ## 配置项说明
 
@@ -219,7 +226,7 @@ cd goapp                    # 模板按相对路径读取，必须在 goapp 目�
 
 ## 安全须知
 
-- 本项目**没有内置登录**。直接暴露到公网等于把你的语雀写入能力公开，请务必放在带认证的反向代理后面，或只监听本机。
+- 公网部署时必须配置管理员账户、HTTPS、`KB_CONFIG_ENCRYPTION_KEY` 和安全 Cookie。应用会在 Go 层处理 Basic Auth、session、CSRF 和 Webhook token。
 - 所有密钥只从 `config.yaml` 或 `.env` 读取，**不要提交到仓库**。仓库自带的 `.gitignore` 已排除 `.env`、`config.yaml`、数据库和日志。
 - 写回会整篇替换语雀文档正文。远端被改过时程序会停下来，请先看清提示再决定是否强制覆盖。
 
@@ -228,6 +235,8 @@ cd goapp                    # 模板按相对路径读取，必须在 goapp 目�
 ## 文档目录
 
 | 文档 | 内容 |
+|---|---|
+| [`docs/PHASE-20261128.md`](docs/PHASE-20261128.md) | 本阶段账户、隔离、后台和前端修复总结 |
 |---|---|
 | [docs/PIPELINE.md](docs/PIPELINE.md) | 全流程、状态机、批次与写回队列、冲突处理 |
 | [docs/API.md](docs/API.md) | 所有 HTTP 接口与命令行参数 |

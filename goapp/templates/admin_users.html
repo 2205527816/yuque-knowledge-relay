@@ -1,0 +1,77 @@
+{{define "title"}}{{.Title}}{{end}}
+{{define "content"}}
+<section class="admin-intro">
+  <p class="admin-eyebrow">USERS</p>
+  <h1>账户管理</h1>
+  <p>创建和维护可以登录知识库中转站的账户。最高权限账户只有管理员本人。</p>
+</section>
+
+<section class="admin-user-highlight">
+  <div>
+    <span class="admin-label">最高权限账户</span>
+    <strong>{{if .User}}{{.User.Username}}{{else}}redjohn{{end}}</strong>
+  </div>
+  <span class="admin-user-highlight-note">管理员</span>
+</section>
+
+<div class="admin-grid admin-grid-users">
+  <section class="admin-card admin-create-card">
+    <div class="admin-card-heading">
+      <div><p class="admin-section-kicker">01</p><h2>创建普通用户</h2></div>
+    </div>
+    <p class="admin-card-description">普通用户可以登录、导入和管理自己归属的文章。</p>
+    <form method="post" action="/admin/users" class="admin-form admin-nested-form">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+      <div class="admin-field">
+        <label for="new-username">用户名</label>
+        <input id="new-username" name="username" required maxlength="80" autocomplete="username">
+      </div>
+      <div class="admin-field">
+        <label for="new-password">初始密码</label>
+        <input id="new-password" name="password" type="password" minlength="8" required autocomplete="new-password">
+        <p class="admin-help">至少 8 个字符。</p>
+      </div>
+      <button class="admin-button admin-button-primary" type="submit">创建用户</button>
+    </form>
+  </section>
+
+  <section class="admin-card admin-users-card">
+    <div class="admin-card-heading">
+      <div><p class="admin-section-kicker">02</p><h2>已有账户</h2></div>
+      <span class="admin-pill">{{len .Users}} 个账户</span>
+    </div>
+    {{if .Users}}
+    <div class="admin-table-wrap">
+      <table class="admin-table">
+        <thead><tr><th>用户名</th><th>角色</th><th>状态</th><th>最后登录</th><th>操作</th></tr></thead>
+        <tbody>
+        {{range .Users}}
+        <tr>
+          <td><strong>{{.Username}}</strong></td>
+          <td><span class="admin-role">{{.Role}}</span></td>
+          <td>{{if .Active}}<span class="admin-state admin-state-active">启用</span>{{else}}<span class="admin-state">停用</span>{{end}}</td>
+          <td class="admin-muted">{{if .LastLoginAt.Valid}}{{.LastLoginAt.String}}{{else}}未登录{{end}}</td>
+          <td>
+            <div class="admin-actions">
+              <form method="post" action="/admin/users/{{.ID}}/password" class="admin-inline-form">
+                <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+                <input name="password" type="password" minlength="8" placeholder="新密码" required aria-label="{{.Username}} 新密码">
+                <button class="admin-button admin-button-small" type="submit">重置</button>
+              </form>
+              <form method="post" action="/admin/users/{{.ID}}/toggle" class="admin-inline-form">
+                <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+                <button class="admin-button admin-button-small admin-button-quiet" type="submit">{{if .Active}}停用{{else}}启用{{end}}</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <div class="admin-empty"><strong>还没有普通用户</strong><span>创建第一个普通用户后，会出现在这里。</span></div>
+    {{end}}
+  </section>
+</div>
+{{end}}

@@ -128,8 +128,9 @@ sudo journalctl -u knowledge-relay -f | grep 写回
 
 **简悦推送后没有反应**
 
-1. 检查 Nginx 是否放行了 `/ingest/simpread`；
-2. 检查 `X-Ingest-Key` 是否与 Nginx 配置一致；
+1. 确认应用已经启动并能通过 HTTPS 入口访问；
+2. 登录 `/account` 创建当前账户的 Webhook token；
+3. 检查 `X-Ingest-Key` 是否与该账户 token 一致；
 3. 直接 curl 一次看返回：
 
 ```bash
@@ -177,7 +178,7 @@ sqlite3 data/kb.db ".backup /backup/kb-$(date +%F).db"
 
 **能直接放到公网吗**
 
-不能。服务没有登录校验，公网暴露等于公开你的语雀写入能力。必须放在带认证的反向代理后面，见 [DEPLOY.md](DEPLOY.md)。
+可以通过 HTTPS 入口部署，但必须配置管理员账户、`KB_CONFIG_ENCRYPTION_KEY` 和安全 Cookie。不要在 Nginx 再叠加 `auth_basic`，应用本身会处理浏览器 Basic challenge。见 [DEPLOY.md](DEPLOY.md)。
 
 **密钥会不会写进日志**
 
@@ -185,4 +186,4 @@ sqlite3 data/kb.db ".backup /backup/kb-$(date +%F).db"
 
 **可以多个人一起用吗**
 
-v1.0 按单用户设计，没有账号体系、权限隔离和操作审计。多人使用需要自己在外层做隔离。
+可以。管理员在 `/admin/users` 创建普通用户，文章、批次、词条、释义缓存和进度按账户隔离。当前版本仍不提供完整审计日志和组织级权限模型。

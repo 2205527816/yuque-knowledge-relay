@@ -16,9 +16,8 @@ import (
 func previewHandler(db *sql.DB, c Config) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		doc, err := getDocument(db, id)
-		if err != nil {
-			http.NotFound(w, r)
+		doc, ok := requireOwnedDocument(db, r, w, id)
+		if !ok {
 			return
 		}
 		selected, explanations := parseTermForm(r)
@@ -47,19 +46,22 @@ func regenerateHandler(db *sql.DB, c Config) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		docID, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		termID, _ := strconv.ParseInt(r.PathValue("termid"), 10, 64)
+		doc, ok := requireOwnedDocument(db, r, w, docID)
+		if !ok {
+			return
+		}
 		var term string
 		err := db.QueryRow("SELECT term FROM terms WHERE id=? AND document_id=?", termID, docID).Scan(&term)
 		if err != nil {
 			redirect(w, r, fmt.Sprintf("/docs/%d", docID), "", "词条不存在")
 			return
 		}
-		doc, _ := getDocument(db, docID)
 		llm, err := llmFromConfig("explain_model")
 		if err != nil {
 			redirect(w, r, fmt.Sprintf("/docs/%d", docID), "", err.Error())
 			return
 		}
-		explanation, sources, _, err := explainOne(db, term, sentenceFor(term, doc.RawMD), doc.LibraryID, llm, false)
+		explanation, sources, _, err := explainOneForOwner(db, doc.OwnerID, term, sentenceFor(term, doc.RawMD), doc.LibraryID, llm, false)
 		if err != nil {
 			redirect(w, r, fmt.Sprintf("/docs/%d", docID), "", "重新生成失败："+err.Error())
 			return
@@ -80,9 +82,8 @@ func addTermHandler(db *sql.DB, c Config) http.HandlerFunc {
 			redirect(w, r, fmt.Sprintf("/docs/%d", docID), "", "词不能为空")
 			return
 		}
-		doc, err := getDocument(db, docID)
-		if err != nil {
-			http.NotFound(w, r)
+		doc, ok := requireOwnedDocument(db, r, w, docID)
+		if !ok {
 			return
 		}
 		found := locateTerms(doc.RawMD, []string{term})
@@ -99,7 +100,7 @@ func addTermHandler(db *sql.DB, c Config) http.HandlerFunc {
 				redirect(w, r, fmt.Sprintf("/docs/%d", docID), "", err.Error())
 				return
 			}
-			expl, src, _, err := explainOne(db, term, sentenceFor(term, doc.RawMD), doc.LibraryID, llm, true)
+			expl, src, _, err := explainOneForOwner(db, doc.OwnerID, term, sentenceFor(term, doc.RawMD), doc.LibraryID, llm, true)
 			if err != nil {
 				redirect(w, r, fmt.Sprintf("/docs/%d", docID), "", "生成释义失败："+err.Error())
 				return
@@ -119,6 +120,9 @@ func addTermHandler(db *sql.DB, c Config) http.HandlerFunc {
 // librarySettingsHandler 保存倍率（0.5–2）。
 func librarySettingsHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(r, w) {
+			return
+		}
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		r.ParseMultipartForm(1 << 20)
 		target := "/libraries"
@@ -151,7 +155,7 @@ func profilePageHandler(db *sql.DB) http.HandlerFunc {
 			content = string(raw)
 		}
 		libs := []Library{lib}
-		render(w, "profile", pageData{
+		renderRequest(w, r, "profile", pageData{
 			Title:       lib.Name + " · 分类档案",
 			Msg:         r.URL.Query().Get("msg"),
 			Error:       r.URL.Query().Get("error"),
@@ -165,6 +169,9 @@ func profilePageHandler(db *sql.DB) http.HandlerFunc {
 
 func profileSaveHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(r, w) {
+			return
+		}
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		lib, err := getLibrary(db, id)
 		if err != nil {

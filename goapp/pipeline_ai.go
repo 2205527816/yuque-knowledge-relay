@@ -9,17 +9,21 @@ import (
 
 // importFile 解析并入库；先按 source_url，再按 content_hash 去重。
 func importFile(db *sql.DB, c Config, path string) (int64, bool, error) {
+	return importFileForOwner(db, c, path, 0)
+}
+
+func importFileForOwner(db *sql.DB, c Config, path string, ownerID int64) (int64, bool, error) {
 	doc, err := parseFile(path)
 	if err != nil {
 		return 0, false, err
 	}
 	var existing int64
 	if doc.SourceURL != "" {
-		if err := db.QueryRow("SELECT id FROM documents WHERE source_url=?", doc.SourceURL).Scan(&existing); err == nil {
+		if err := db.QueryRow("SELECT id FROM documents WHERE owner_id=? AND source_url=?", ownerID, doc.SourceURL).Scan(&existing); err == nil {
 			return existing, false, nil
 		}
 	}
-	if err := db.QueryRow("SELECT id FROM documents WHERE content_hash=?", doc.ContentHash).Scan(&existing); err == nil {
+	if err := db.QueryRow("SELECT id FROM documents WHERE owner_id=? AND content_hash=?", ownerID, doc.ContentHash).Scan(&existing); err == nil {
 		return existing, false, nil
 	}
 	units := countUnits(doc.BodyMD)
@@ -27,15 +31,15 @@ func importFile(db *sql.DB, c Config, path string) (int64, bool, error) {
 	if minutes <= 0 {
 		minutes = 10
 	}
-	res, err := db.Exec(`INSERT INTO documents (source_url, title, author, published_at, raw_md, content_hash, units, status, deadline_at)
-		VALUES (?,?,?,?,?,?,?, 'imported', datetime('now', ?))`,
-		nullable(doc.SourceURL), doc.Title, nullable(doc.Author), nullable(doc.PublishedAt),
+	res, err := db.Exec(`INSERT INTO documents (owner_id, source_url, title, author, published_at, raw_md, content_hash, units, status, deadline_at)
+		VALUES (?,?,?,?,?,?,?, ?, 'imported', datetime('now', ?))`,
+		ownerID, nullable(doc.SourceURL), doc.Title, nullable(doc.Author), nullable(doc.PublishedAt),
 		doc.BodyMD, doc.ContentHash, units, fmt.Sprintf("+%d minutes", minutes))
 	if err != nil {
 		return 0, false, err
 	}
 	id, _ := res.LastInsertId()
-	addEvent(db, id, "imported", map[string]any{"title": doc.Title})
+	addEvent(db, id, "imported", map[string]any{"title": doc.Title, "owner_id": ownerID})
 	return id, true, nil
 }
 
@@ -137,9 +141,6 @@ func prepareTerms(db *sql.DB, c Config, docID int64, progress func(done, total i
 	if err != nil {
 		return 0, err
 	}
-	if isPending(c, lib) {
-		return 0, nil
-	}
 	n := recommendedCount(doc.Units, lib.Multiplier, c.Limits.Density, c.Limits.Floor, c.Limits.HardCap)
 	llm, err := llmFromConfig("explain_model")
 	if err != nil {
@@ -167,7 +168,7 @@ func prepareTerms(db *sql.DB, c Config, docID int64, progress func(done, total i
 		if context == "" {
 			context = sentenceFor(cand.Term, doc.RawMD)
 		}
-		explanation, sources, _, err := explainOne(db, cand.Term, context, doc.LibraryID, llm, true)
+		explanation, sources, _, err := explainOneForOwner(db, doc.OwnerID, cand.Term, context, doc.LibraryID, llm, true)
 		if err != nil {
 			return 0, err
 		}
@@ -197,7 +198,11 @@ func prepareTerms(db *sql.DB, c Config, docID int64, progress func(done, total i
 			return 0, err
 		}
 	}
-	if _, err := tx.Exec("UPDATE documents SET status='terms_ready', error=NULL WHERE id=?", docID); err != nil {
+	status := "terms_ready"
+	if isPending(c, lib) {
+		status = "pending_class"
+	}
+	if _, err := tx.Exec("UPDATE documents SET status=?, error=NULL WHERE id=?", status, docID); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -219,10 +224,6 @@ func processDocument(db *sql.DB, c Config, docID int64) error {
 		markFailed(db, docID, err)
 		return err
 	}
-	if doc.Status == "pending_class" {
-		setStage(db, docID, "done", 100, "待归类")
-		return nil
-	}
 	setStage(db, docID, "creating", 35, "语雀建档")
 	note := createDocSoftly(db, c, docID)
 	setStage(db, docID, "extracting", 45, "抽取候选词")
@@ -236,7 +237,11 @@ func processDocument(db *sql.DB, c Config, docID int64) error {
 	if note != "" {
 		db.Exec("UPDATE documents SET error=? WHERE id=?", note, docID)
 	}
-	setStage(db, docID, "done", 100, "待审核")
+	stage := "待审核"
+	if doc.Status == "pending_class" {
+		stage = "待归类"
+	}
+	setStage(db, docID, "done", 100, stage)
 	return nil
 }
 
@@ -274,18 +279,16 @@ func retryDocument(db *sql.DB, c Config, docID int64) (string, error) {
 			return "", err
 		}
 	}
-	status := "classified"
-	if doc.YuqueDocID.Valid {
-		status = "created"
+	status := "terms_ready"
+	if lib, err := getLibrary(db, doc.LibraryID.Int64); err == nil && isPending(c, lib) {
+		status = "pending_class"
+	}
+	if _, err := prepareTerms(db, c, docID, nil); err != nil {
+		markFailed(db, docID, err)
+		return "", err
 	}
 	if lib, err := getLibrary(db, doc.LibraryID.Int64); err == nil && isPending(c, lib) {
 		status = "pending_class"
-	} else {
-		if _, err := prepareTerms(db, c, docID, nil); err != nil {
-			markFailed(db, docID, err)
-			return "", err
-		}
-		status = "terms_ready"
 	}
 	db.Exec("UPDATE documents SET status=? WHERE id=?", status, docID)
 	if note != "" {

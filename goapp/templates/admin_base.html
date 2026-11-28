@@ -1,0 +1,29 @@
+{{define "base"}}<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{template "title" .}}</title>
+  <link rel="stylesheet" href="/static/admin.css?v=20261127-minimal">
+</head>
+<body class="admin-app">
+  <header class="admin-header">
+    <div class="admin-header-inner">
+      <a class="admin-brand" href="/admin/settings" aria-label="返回管理后台首页">
+        <span class="admin-brand-mark" aria-hidden="true">K</span>
+        <span class="admin-brand-copy"><strong>知识库中转站</strong><small>管理后台</small></span>
+      </a>
+      <nav class="admin-nav" aria-label="管理后台导航">
+        <a href="/admin/settings" class="{{if eq .Section "admin_settings"}}is-active{{end}}">模型与提示词</a>
+        <a href="/admin/users" class="{{if eq .Section "admin_users"}}is-active{{end}}">账户管理</a>
+        <a href="/" class="admin-back-link">返回站点</a>
+      </nav>
+    </div>
+  </header>
+  <main class="admin-main">
+    {{if .Msg}}<div class="admin-alert admin-alert-success" role="status">{{.Msg}}</div>{{end}}
+    {{if .Error}}<div class="admin-alert admin-alert-error" role="alert">{{.Error}}</div>{{end}}
+    {{template "content" .}}
+  </main>
+</body>
+</html>{{end}}

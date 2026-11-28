@@ -1,5 +1,8 @@
 'use strict';
 
+// 局部导航每次替换 DOM 后重新初始化当前页面；全局监听只注册一次。
+function initKnowledgeRelayPage() {
+
 const byId = id => document.getElementById(id);
 const queue = byId('batch-form');
 const terms = byId('terms-form');
@@ -40,20 +43,71 @@ if (queue) {
   }
 }
 
-document.addEventListener('submit', event => {
-  const form = event.target;
-  if (form === queue && !batchChecks.some(check => check.checked)) {
-    event.preventDefault();
-    return;
+if (!window.krGlobalEvents) {
+  window.krGlobalEvents = true;
+  const actionDelay = 2200;
+
+  function isLocalAction(form, submitter) {
+    if (!form || !submitter || !document.querySelector('.review-view')) return false;
+    if (submitter.matches('.term-double')) return true;
+    if (submitter.matches('#terms-form button.primary, button[form=\"terms-form\"].primary')) return true;
+    return form.matches('form.inline-settings[action$=\"/library\"]') &&
+      submitter.matches('button[type=\"submit\"]');
   }
-  const confirmations = {
-    purge: '永久删除所选的本地回收站记录？',
-    trash: '将所选文章移入回收站？',
-  };
-  const message = form === queue ? confirmations[byId('batch-action').value] :
-    event.submitter?.dataset.confirm || form.dataset.confirm;
-  if (message && !window.confirm(message)) event.preventDefault();
-});
+
+  function keepActionSize(button) {
+    const rect = button.getBoundingClientRect();
+    const width = rect.width + 'px';
+    const height = rect.height + 'px';
+    button.style.width = width;
+    button.style.minWidth = width;
+    button.style.maxWidth = width;
+    button.style.height = height;
+    button.style.minHeight = height;
+    button.style.maxHeight = height;
+    button.classList.add('action-skeleton');
+    button.textContent = '';
+    button.setAttribute('aria-busy', 'true');
+    button.setAttribute('aria-disabled', 'true');
+  }
+
+  function delayLocalAction(form, submitter) {
+    if (window.krDelayedActionPending || !submitter) return;
+    window.krDelayedActionPending = true;
+    keepActionSize(submitter);
+    window.setTimeout(() => {
+      form.dataset.krDelayedActionSubmit = 'true';
+      form.requestSubmit(submitter);
+      window.krStartFormReloadLoading?.();
+    }, actionDelay);
+  }
+
+  document.addEventListener('submit', event => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    if (form.dataset.krDelayedActionSubmit === 'true') {
+      delete form.dataset.krDelayedActionSubmit;
+      return;
+    }
+    if (form.id === 'batch-form' && !form.querySelector('.doc-check:checked')) {
+      event.preventDefault();
+      return;
+    }
+    const confirmations = {
+      purge: '永久删除所选的本地回收站记录？',
+      trash: '将所选文章移入回收站？',
+    };
+    const message = form.id === 'batch-form' ? confirmations[byId('batch-action').value] :
+      event.submitter?.dataset.confirm || form.dataset.confirm;
+    if (message && !window.confirm(message)) {
+      event.preventDefault();
+      return;
+    }
+    if (event.defaultPrevented || !isLocalAction(form, event.submitter)) return;
+    event.preventDefault();
+    delayLocalAction(form, event.submitter);
+  });
+}
 
 const batchProgress = byId('batch-progress');
 if (batchProgress) {
@@ -76,11 +130,17 @@ if (batchProgress) {
     dismissed = true;
   });
   async function pollProgress() {
+    window.krProgressController?.abort();
+    if (document.hidden) return;
+    window.krProgressController = new AbortController();
     let current = false;
     try {
       const params = new URLSearchParams();
       if (batchProgress.dataset.batch) params.set('batch', batchProgress.dataset.batch);
-      const response = await fetch('/api/progress?' + params, {cache: 'no-store'});
+      const response = await fetch('/api/progress?' + params, {
+        cache: 'no-store',
+        signal: window.krProgressController.signal,
+      });
       if (!response.ok) return;
       const {batch, writes} = await response.json();
       current = batch?.status === 'running' || writes > 0;
@@ -104,9 +164,11 @@ if (batchProgress) {
     } catch {
       if (busy) detail.textContent = '暂未能读取进度，正在重试';
     } finally {
-      window.setTimeout(pollProgress, current ? 1500 : 4500);
+      window.krProgressTimer = window.setTimeout(pollProgress, current ? 1500 : 20000);
     }
   }
+  window.krProgressVisibility = pollProgress;
+  document.addEventListener('visibilitychange', window.krProgressVisibility);
   pollProgress();
 }
 
@@ -326,3 +388,7 @@ if (!review) {
   window.addEventListener('scroll', updateHeader, {passive: true});
   updateHeader();
 }
+
+}
+
+initKnowledgeRelayPage();

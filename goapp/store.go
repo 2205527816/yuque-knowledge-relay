@@ -16,6 +16,7 @@ type Library struct {
 
 type Document struct {
 	ID             int64
+	OwnerID        int64
 	SourceURL      string
 	Title          string
 	Author         string
@@ -78,26 +79,38 @@ func getLibrary(db *sql.DB, id int64) (Library, error) {
 	return l, err
 }
 
-const docColumns = `d.id, COALESCE(d.source_url,''), d.title, COALESCE(d.author,''), d.raw_md,
+const docColumns = `d.id, d.owner_id, COALESCE(d.source_url,''), d.title, COALESCE(d.author,''), d.raw_md,
 	d.content_hash, d.units, d.status, d.library_id, d.yuque_doc_id, COALESCE(d.yuque_body_hash,''),
 	COALESCE(d.scores_json,''), d.error, d.created_at, d.retention_status, d.stage, d.deadline_at,
 	COALESCE(l.name,'')`
 
 func scanDoc(rows interface{ Scan(...any) error }) (Document, error) {
 	var d Document
-	err := rows.Scan(&d.ID, &d.SourceURL, &d.Title, &d.Author, &d.RawMD, &d.ContentHash, &d.Units,
+	err := rows.Scan(&d.ID, &d.OwnerID, &d.SourceURL, &d.Title, &d.Author, &d.RawMD, &d.ContentHash, &d.Units,
 		&d.Status, &d.LibraryID, &d.YuqueDocID, &d.YuqueBodyHash, &d.ScoresJSON, &d.Error,
 		&d.CreatedAt, &d.Retention, &d.Stage, &d.DeadlineAt, &d.LibraryName)
 	return d, err
 }
 
+// getDocument 保持流水线和旧测试的无范围调用，网页请求使用 getDocumentForOwner。
 func getDocument(db *sql.DB, id int64) (Document, error) {
-	row := db.QueryRow("SELECT "+docColumns+" FROM documents d LEFT JOIN libraries l ON l.id=d.library_id WHERE d.id=?", id)
-	return scanDoc(row)
+	return getDocumentForOwner(db, id, -1)
 }
 
-// listDocuments 对应 index 的筛选：库、保留状态、搜索词、分页。
+func getDocumentForOwner(db *sql.DB, id, ownerID int64) (Document, error) {
+	query := "SELECT " + docColumns + " FROM documents d LEFT JOIN libraries l ON l.id=d.library_id WHERE d.id=?"
+	args := []any{id}
+	if ownerID >= 0 {
+		query += " AND d.owner_id=?"
+		args = append(args, ownerID)
+	}
+	return scanDoc(db.QueryRow(query, args...))
+}
+
+// listDocuments 对应 index 的筛选：用户、库、保留状态、搜索词、分页。
 type listFilter struct {
+	OwnerID   int64
+	OwnerSet  bool
 	LibID     int64
 	Retention string
 	Query     string
@@ -109,6 +122,10 @@ type listFilter struct {
 func buildWhere(f listFilter) (string, []any) {
 	var where []string
 	var params []any
+	if f.OwnerSet {
+		where = append(where, "d.owner_id=?")
+		params = append(params, f.OwnerID)
+	}
 	if f.LibID > 0 {
 		where = append(where, "d.library_id=?")
 		params = append(params, f.LibID)
@@ -118,15 +135,10 @@ func buildWhere(f listFilter) (string, []any) {
 		params = append(params, f.Retention)
 	}
 	if f.Retention == "active" {
-		where = append(where,
-			"(d.status IN ('pending_class','failed','terms_ready') OR (d.status IN ('imported','classified','created') AND EXISTS (SELECT 1 FROM terms t WHERE t.document_id=d.id AND TRIM(COALESCE(t.explanation,'')) <> '')))")
-		where = append(where, "(d.stage IS NULL OR d.stage IN ('done','failed'))")
-		// 写回进行中的文章先隐藏；写回失败才回到列表。
-		where = append(where, "(d.status='failed' OR NOT EXISTS (SELECT 1 FROM pending_writes pw WHERE pw.document_id=d.id))")
+		where = append(where, "d.status IN ('pending_class','failed','terms_ready')")
 	}
-	if f.Status == "conflict" {
-		where = append(where, "d.error IN (?, ?)")
-		params = append(params, remoteConflictBody, remoteConflictLake)
+	if f.Status == "processing" {
+		where = append(where, "d.status IN ('imported','classified','created')")
 	} else if f.Status != "" {
 		where = append(where, "d.status=?")
 		params = append(params, f.Status)
@@ -157,7 +169,8 @@ func listDocuments(db *sql.DB, f listFilter) ([]Document, error) {
 		(SELECT COUNT(*) FROM terms t WHERE t.document_id=d.id AND TRIM(COALESCE(t.explanation,'')) <> '')
 		FROM documents d LEFT JOIN libraries l ON l.id=d.library_id` + where +
 		" ORDER BY d.id DESC LIMIT ? OFFSET ?"
-	rows, err := db.Query(q, append(params, f.Limit, f.Offset)...)
+	params = append(params, f.Limit, f.Offset)
+	rows, err := db.Query(q, params...)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +178,7 @@ func listDocuments(db *sql.DB, f listFilter) ([]Document, error) {
 	var out []Document
 	for rows.Next() {
 		var d Document
-		if err := rows.Scan(&d.ID, &d.SourceURL, &d.Title, &d.Author, &d.RawMD, &d.ContentHash, &d.Units,
+		if err := rows.Scan(&d.ID, &d.OwnerID, &d.SourceURL, &d.Title, &d.Author, &d.RawMD, &d.ContentHash, &d.Units,
 			&d.Status, &d.LibraryID, &d.YuqueDocID, &d.YuqueBodyHash, &d.ScoresJSON, &d.Error,
 			&d.CreatedAt, &d.Retention, &d.Stage, &d.DeadlineAt, &d.LibraryName,
 			&d.TermCount, &d.SelectedCount, &d.AnnotatedCount); err != nil {

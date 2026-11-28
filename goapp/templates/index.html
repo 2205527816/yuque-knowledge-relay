@@ -6,6 +6,7 @@
     <div class="head-actions">
       {{if .HasFailed}}
       <form method="post" action="/docs/batch">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
         <input type="hidden" name="action" value="retry_failed_active">
         <input type="hidden" name="q" value="{{.Q}}">
         <input type="hidden" name="lib_id" value="{{.LibIDStr}}">
@@ -64,6 +65,7 @@
   </div>
   {{end}}
   <form method="post" action="/docs/batch" id="batch-form">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
     <input type="hidden" name="q" value="{{.Q}}">
     <input type="hidden" name="lib_id" value="{{.LibIDStr}}">
     <input type="hidden" name="retention" value="{{.Retention}}">

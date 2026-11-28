@@ -6,8 +6,9 @@
   <title>{{template "title" .}}</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   {{if eq .Section "icons"}}<link rel="stylesheet" href="/static/style.css?v=20261116a">{{end}}
-  <link rel="stylesheet" href="/static/kr-bauhaus-20261118/interface.css?v=20261119-review-viewport">
-  <script src="/static/kr-bauhaus-20261118/interface.js?v=20261119-review-viewport" defer></script>
+  <link rel="stylesheet" href="/static/kr-bauhaus-20261118/interface.css?v=20261128-loading-overflow-2">
+  <script src="/static/kr-bauhaus-20261118/interface.js?v=20261125-action-skeleton-2" defer></script>
+  <script src="/static/kr-bauhaus-20261118/navigation.js?v=20261128-nav-latency-1" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">跳到正文</a>
@@ -29,17 +30,20 @@
     {{if .Error}}<p class="flash bad" role="alert">{{.Error}}</p>{{end}}
     {{template "content" .}}
   </main>
+  <div id="loading-cloud-layer" aria-hidden="true" hidden><svg id="loading-cloud" viewBox="0 0 52 28" aria-hidden="true" focusable="false"><path d="M9 8 C11 0 22 0 25 6 C31 3 37 9 33 15 C41 9 46 17 52 15 Q49 19 43 17 C35 18 33 26 23 26 Q16 26 12 22 C7 25 1 22 2 17 C-2 12 2 7 9 8 Z M11 10 C4 14 10 21 14 17 Q16 14 12 14 C16 11 18 17 15 19 C9 24 3 15 11 10 Z M30 14 C33 10 27 9 27 13 C28 22 39 9 46 15 C39 12 33 22 28 18 C22 14 28 6 32 11 Q33 13 30 14 Z" fill="currentColor" fill-rule="evenodd"></path></svg></div>
   <dialog id="import-dialog" class="operation-dialog" aria-labelledby="import-title">
     <div class="dialog-head">
       <h2 id="import-title">导入文章</h2>
       <form method="dialog"><button class="icon-button" aria-label="关闭导入窗口">×</button></form>
     </div>
     <form method="post" action="/upload" enctype="multipart/form-data" class="upload-form">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
       <label for="article-file">上传 Markdown 或 HTML 文件</label>
       <input type="file" id="article-file" name="file" accept=".md,.html,.htm" required>
       <button class="button primary" type="submit">上传并处理</button>
     </form>
     <form method="post" action="/scan" class="scan-form">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
       <button class="button" type="submit">扫描 inbox</button>
     </form>
   </dialog>

@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"html/template"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -15,14 +16,11 @@ import (
 )
 
 var statusLabels = map[string]string{
-	"conflict":      "远端有改动",
-	"imported":      "已导入",
-	"classified":    "已分类",
+	"processing":    "处理中",
 	"pending_class": "待归类",
-	"created":       "已入语雀",
 	"terms_ready":   "待审核",
 	"written":       "已写回",
-	"failed":        "失败",
+	"failed":        "需处理",
 }
 
 var retentionLabels = map[string]string{
@@ -68,6 +66,17 @@ type pageData struct {
 	RetentionURLs       map[string]string
 	PageSizes           []int
 	HasFilter           bool
+
+	// 认证与后台页面通用字段。
+	User            *User
+	CSRFToken       string
+	IsAdmin         bool
+	LoginNext       string
+	LoginError      string
+	Runtime         runtimeView
+	Users           []userView
+	WebhookTokens   []WebhookTokenView
+	NewWebhookToken string
 
 	// 文档页专用
 	Doc         Document
@@ -136,9 +145,19 @@ var templateFuncs = template.FuncMap{
 var pages = map[string]*template.Template{}
 
 func loadTemplates() error {
-	for _, name := range []string{"index", "doc", "libraries", "icons", "profile"} {
+	for _, name := range []string{"index", "doc", "libraries", "icons", "profile", "account"} {
 		t, err := template.New("base.html").Funcs(templateFuncs).ParseFiles(
 			filepath.Join("templates", "base.html"),
+			filepath.Join("templates", name+".html"),
+		)
+		if err != nil {
+			return err
+		}
+		pages[name] = t
+	}
+	for _, name := range []string{"admin_settings", "admin_users"} {
+		t, err := template.New("admin_base.html").Funcs(templateFuncs).ParseFiles(
+			filepath.Join("templates", "admin_base.html"),
 			filepath.Join("templates", name+".html"),
 		)
 		if err != nil {
@@ -170,6 +189,15 @@ func render(w http.ResponseWriter, page string, data pageData) {
 	}
 }
 
+func renderRequest(w http.ResponseWriter, r *http.Request, page string, data pageData) {
+	if state := currentAuth(r); state != nil {
+		data.User = state.User
+		data.CSRFToken = state.CSRFToken
+		data.IsAdmin = state.User != nil && state.User.Role == "admin"
+	}
+	render(w, page, data)
+}
+
 // cacheStatic 让反代/浏览器缓存静态资源；?v= 变化时自然失效。
 func cacheStatic(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -180,12 +208,12 @@ func cacheStatic(h http.Handler) http.Handler {
 
 // queueSummary 对应 main.py 的 _queue_rows/_queue_summary：
 // 接收 10 → 分类 30 → 抽词 55 → 注释 80 → 写回 100。
-func queueSummary(db *sql.DB) progressSummary {
+func queueSummary(db *sql.DB, owner int64) progressSummary {
 	rows, err := db.Query(`SELECT d.status, d.library_id,
 		(SELECT COUNT(*) FROM terms t WHERE t.document_id=d.id),
 		(SELECT COUNT(*) FROM terms t WHERE t.document_id=d.id AND TRIM(COALESCE(t.explanation,'')) <> ''),
 		d.title
-		FROM documents d WHERE d.retention_status='active' ORDER BY d.id`)
+		FROM documents d WHERE d.owner_id=? AND d.retention_status='active' ORDER BY d.id`, owner)
 	if err != nil {
 		return progressSummary{}
 	}
@@ -272,9 +300,10 @@ func parsePage(r *http.Request) (libID int64, q, retention string, page, perPage
 func indexHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		failOverdue(db, cfg)
+		currentOwner := ownerID(r)
 		libID, q, retention, page, perPage := parsePage(r)
 		status := queueStatus(r.URL.Query().Get("status"))
-		filter := listFilter{LibID: libID, Retention: retention, Query: q, Status: status, Limit: perPage}
+		filter := listFilter{OwnerID: currentOwner, OwnerSet: true, LibID: libID, Retention: retention, Query: q, Status: status, Limit: perPage}
 		filteredURL := func(retention string, page int) string {
 			return keepQueueStatus(listURL(q, libID, retention, perPage, page), status)
 		}
@@ -318,15 +347,15 @@ func indexHandler(db *sql.DB) http.HandlerFunc {
 			PerPage:       perPage,
 			Total:         total,
 			TotalPages:    totalPages,
-			Progress:      queueSummary(db),
+			Progress:      queueSummary(db, currentOwner),
 			Batch:         r.URL.Query().Get("batch"),
 			Done:          r.URL.Query().Get("done") != "",
-			Writing:       pendingWriteCount(db),
+			Writing:       pendingWriteCountForOwner(db, currentOwner),
 			RetentionURLs: retentionURLs,
 			PageSizes:     []int{10, 20, 50, 100},
 			HasFilter:     q != "" || libID > 0 || retention != "active" || status != "",
 		}
-		_ = db.QueryRow("SELECT EXISTS (SELECT 1 FROM documents WHERE retention_status='active' AND status='failed')").Scan(&data.HasFailed)
+		_ = db.QueryRow("SELECT EXISTS (SELECT 1 FROM documents WHERE owner_id=? AND retention_status='active' AND status='failed')", currentOwner).Scan(&data.HasFailed)
 		if libID > 0 {
 			data.LibIDStr = strconv.FormatInt(libID, 10)
 		}
@@ -336,7 +365,7 @@ func indexHandler(db *sql.DB) http.HandlerFunc {
 		if page < totalPages {
 			data.NextURL = filteredURL(retention, page+1)
 		}
-		render(w, "index", data)
+		renderRequest(w, r, "index", data)
 	}
 }
 
@@ -372,8 +401,33 @@ func main() {
 	checkYuque := flag.Bool("check-yuque", false, "用当前配置读一次语雀目录，验证通道可用")
 	reflowDoc := flag.Int64("reflow-doc", 0, "重排指定文档的正文换行（HTML 导入的旧文章）")
 	reflowForce := flag.Bool("reflow-force", false, "配合 -reflow-doc：真正写入（默认只 dry-run）")
+	resetPasswordUser := flag.String("reset-password-user", "", "从标准输入读取密码并重置指定用户")
 	flag.Parse()
 	rootDir = *root
+	if *resetPasswordUser != "" {
+		if *resetPasswordUser != "redjohn" {
+			log.Fatalf("密码重置只允许目标账户 redjohn")
+		}
+		raw, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			log.Fatalf("读取密码失败: %v", err)
+		}
+		password := strings.TrimSuffix(string(raw), "\n")
+		password = strings.TrimSuffix(password, "\r")
+		db, err := openDB(dbPath())
+		if err != nil {
+			log.Fatalf("打开数据库失败: %v", err)
+		}
+		defer db.Close()
+		if err := initDB(db); err != nil {
+			log.Fatalf("初始化数据库失败: %v", err)
+		}
+		if err := resetUserPassword(db, *resetPasswordUser, password); err != nil {
+			log.Fatalf("密码重置失败: %v", err)
+		}
+		log.Printf("账户 %s 的密码已重置", *resetPasswordUser)
+		return
+	}
 	if *reflowDoc > 0 {
 		db, err := openDB(dbPath())
 		if err != nil {
@@ -411,15 +465,11 @@ func main() {
 		if client == nil {
 			log.Fatal("未配置语雀凭据")
 		}
-		if len(c.Libraries) == 0 {
-			log.Fatal("config.yaml 未配置 libraries，无法验证通道")
-		}
-		lib := c.Libraries[0]
-		nodes, err := client.GetTOC(lib.Namespace, lib.Slug)
+		nodes, err := client.GetTOC("lllhq", "pahott")
 		if err != nil {
 			log.Fatalf("语雀读目录失败: %v", err)
 		}
-		log.Printf("语雀通道 OK，%s 目录 %d 条", lib.Name, len(nodes))
+		log.Printf("语雀通道 OK，编程目录 %d 条", len(nodes))
 		return
 	}
 	if *checkDB != "" {
@@ -442,8 +492,11 @@ func main() {
 	if err := initDB(db); err != nil {
 		log.Fatalf("初始化数据库失败: %v", err)
 	}
-	if err := syncLibraries(db, cfg.Libraries); err != nil {
-		log.Printf("同步库配置失败: %v", err)
+	if err := ensureBootstrapAdmin(db); err != nil {
+		log.Fatalf("初始化账户失败: %v", err)
+	}
+	if err := applyRuntimeSettings(db, &cfg); err != nil {
+		log.Fatalf("读取运行时配置失败: %v", err)
 	}
 	if n := recoverInterruptedJobs(db); n > 0 {
 		log.Printf("启动恢复：%d 篇中断任务已标记失败", n)
@@ -454,6 +507,18 @@ func main() {
 
 	startWriteWorker(db, cfg)
 	mux := http.NewServeMux()
+	mux.Handle("GET /login", loginChallengeHandler())
+	mux.Handle("POST /logout", logoutHandler(db))
+	mux.Handle("GET /account", accountPageHandler(db))
+	mux.Handle("POST /account/password", accountPasswordHandler(db))
+	mux.Handle("POST /account/webhook-token", accountTokenCreateHandler(db))
+	mux.Handle("POST /account/webhook-token/{token_id}/revoke", accountTokenRevokeHandler(db))
+	mux.Handle("GET /admin/settings", adminSettingsHandler(db))
+	mux.Handle("POST /admin/settings", adminSettingsSaveHandler(db))
+	mux.Handle("GET /admin/users", adminUsersHandler(db))
+	mux.Handle("POST /admin/users", adminUserCreateHandler(db))
+	mux.Handle("POST /admin/users/{user_id}/password", adminUserResetHandler(db))
+	mux.Handle("POST /admin/users/{user_id}/toggle", adminUserToggleHandler(db))
 	mux.Handle("GET /healthz", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, "ok")
 	}))
@@ -463,6 +528,7 @@ func main() {
 	mux.Handle("POST /docs/{id}/preview", previewHandler(db, cfg))
 	mux.Handle("POST /docs/{id}/terms/{termid}/regenerate", regenerateHandler(db, cfg))
 	mux.Handle("POST /docs/{id}/terms/add", addTermHandler(db, cfg))
+	mux.Handle("POST /docs/{id}/terms/double", doubleTermsHandler(db, cfg))
 	mux.Handle("POST /libraries/{id}", librarySettingsHandler(db))
 	mux.Handle("GET /libraries/{id}/profile", profilePageHandler(db))
 	mux.Handle("POST /libraries/{id}/profile", profileSaveHandler(db))
@@ -486,7 +552,7 @@ func main() {
 	mux.Handle("GET /static/", cacheStatic(http.StripPrefix("/static/", http.FileServer(http.Dir(filepath.Join(rootDir, "app", "static"))))))
 
 	log.Printf("listening on %s (root=%s)", *addr, rootDir)
-	if err := http.ListenAndServe(*addr, mux); err != nil {
+	if err := http.ListenAndServe(*addr, authMiddleware(db, mux)); err != nil {
 		log.Fatal(err)
 	}
 }

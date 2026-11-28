@@ -47,10 +47,12 @@ func testConfig() Config {
 
 type pipeStub struct {
 	remote      RemoteDoc
+	getErr      error
 	createErr   error
 	created     int
 	prepended   int
 	updated     string
+	updateErr   error
 	createdBody string
 }
 
@@ -62,10 +64,15 @@ func (s *pipeStub) CreateDoc(ns, repo, title, body, slug string) (DocRef, error)
 	}
 	return DocRef{ID: 100}, nil
 }
-func (s *pipeStub) GetDoc(ns, repo string, id int64) (RemoteDoc, error) { return s.remote, nil }
+func (s *pipeStub) GetDoc(ns, repo string, id int64) (RemoteDoc, error) {
+	if s.getErr != nil {
+		return RemoteDoc{}, s.getErr
+	}
+	return s.remote, nil
+}
 func (s *pipeStub) UpdateDoc(ns, repo string, id int64, title, body string) error {
 	s.updated = body
-	return nil
+	return s.updateErr
 }
 func (s *pipeStub) DeleteDoc(ns, repo string, id int64) error { return nil }
 func (s *pipeStub) GetTOC(ns, repo string) ([]TOCNode, error) {
@@ -100,6 +107,37 @@ func TestCreateDocWritesIDAndTOC(t *testing.T) {
 	}
 	if stub.created != 1 || stub.prepended != 1 {
 		t.Fatalf("接口调用次数不对: create=%d toc=%d", stub.created, stub.prepended)
+	}
+}
+
+func TestWriteBackCreatesAnnotatedDocOnFirstWrite(t *testing.T) {
+	db := testDB(t)
+	id := seedDoc(t, db, "机器学习很重要。")
+	stub := &pipeStub{remote: RemoteDoc{ID: 100, Format: "markdown"}}
+	withStub(t, stub)
+
+	if _, err := writeBack(db, testConfig(), id, []Annotation{{Term: "机器学习", Explanation: "从数据学规律"}}, false); err != nil {
+		t.Fatalf("首次写回失败: %v", err)
+	}
+	doc, _ := getDocument(db, id)
+	if doc.Status != "written" || !strings.Contains(stub.createdBody, "***机器学习***") {
+		t.Fatalf("首次写回没有带注释: status=%s created=%s", doc.Status, stub.createdBody)
+	}
+}
+
+func TestWriteBackRecreatesDeletedRemoteDoc(t *testing.T) {
+	db := testDB(t)
+	id := seedDoc(t, db, "机器学习很重要。")
+	db.Exec("UPDATE documents SET yuque_doc_id=100, yuque_body_hash=? WHERE id=?", contentHash("原始正文"), id)
+	stub := &pipeStub{getErr: &YuqueError{`404 {"status":404,"message":"Not Found"}`}}
+	withStub(t, stub)
+
+	if _, err := writeBack(db, testConfig(), id, []Annotation{{Term: "机器学习", Explanation: "从数据学规律"}}, false); err != nil {
+		t.Fatalf("远端删除后重建失败: %v", err)
+	}
+	doc, _ := getDocument(db, id)
+	if doc.Status != "written" || !doc.YuqueDocID.Valid || !strings.Contains(stub.createdBody, "***机器学习***") {
+		t.Fatalf("远端删除后未带注释重建: status=%s created=%s", doc.Status, stub.createdBody)
 	}
 }
 

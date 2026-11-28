@@ -1,0 +1,17 @@
+{{define "title"}}{{.Title}}{{end}}
+{{define "content"}}
+<section class="pane" style="max-width: 32rem; margin: 4rem auto;">
+  <p class="eyebrow">KNOWLEDGE RELAY / SIGN IN</p>
+  <h1>登录知识库中转站</h1>
+  {{if .LoginError}}<p class="flash bad" role="alert">{{.LoginError}}</p>{{end}}
+  <form method="post" action="/login">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+    <label for="username">用户名</label>
+    <input id="username" name="username" autocomplete="username" required>
+    <label for="password">密码</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <input type="hidden" name="next" value="{{.LoginNext}}">
+    <button class="button primary" type="submit">登录</button>
+  </form>
+</section>
+{{end}}

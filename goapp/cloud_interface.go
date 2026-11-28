@@ -36,7 +36,7 @@ var libraryDescriptions = map[string]string{
 func approvedSeal(name string) template.HTML {
 	id, ok := approvedSealIDs[name]
 	if !ok {
-		return libraryIcon(name)
+		return template.HTML(`<span class="unclassified-seal" aria-hidden="true"><svg viewBox="0 0 100 100"><rect x="7" y="7" width="86" height="86" fill="none" stroke="currentColor" stroke-width="4"/><text x="50" y="62" text-anchor="middle" font-size="34" fill="currentColor">待</text></svg></span>`)
 	}
 	return template.HTML(fmt.Sprintf(`<span class="seal" aria-hidden="true"><svg viewBox="0 0 100 100"><use href="%sseals.svg#seal-%d"></use></svg></span>`, interfaceAssets, id))
 }
@@ -52,19 +52,20 @@ func formatCount(n int) string {
 type statusOption struct{ Key, Label string }
 
 var queueStatuses = []statusOption{
-	{"pending_class", "待归类"}, {"terms_ready", "待审核"}, {"written", "已写回"},
-	{"conflict", "远端有改动"}, {"failed", "失败"}, {"imported", "已导入"},
-	{"classified", "已分类"}, {"created", "已入语雀"},
+	{"processing", "处理中"}, {"pending_class", "待归类"}, {"terms_ready", "待审核"},
+	{"failed", "需处理"}, {"written", "已写回"},
 }
 
 const remoteConflictBody = "远端正文已被修改，确认后可强制覆盖"
 const remoteConflictLake = "远端文档已转为 lake 格式，确认后可强制覆盖"
 
 func rowStatus(d Document) string {
-	if d.Error.String == remoteConflictBody || d.Error.String == remoteConflictLake {
-		return "conflict"
+	switch d.Status {
+	case "imported", "classified", "created":
+		return "processing"
+	default:
+		return d.Status
 	}
-	return d.Status
 }
 
 func queueStatus(value string) string {

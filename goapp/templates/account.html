@@ -1,0 +1,35 @@
+{{define "title"}}{{.Title}}{{end}}
+{{define "content"}}
+<section class="pane account-page">
+  <p class="eyebrow">ACCOUNT</p>
+  <h1>账户设置</h1>
+  {{if .NewWebhookToken}}
+  <div class="flash ok" role="status"><strong>新的 SimpRead Webhook token</strong><br><code>{{.NewWebhookToken}}</code><br><span class="small">只显示这一次，请立即复制到 SimpRead 的 X-Ingest-Key。</span></div>
+  {{end}}
+  <h2>修改密码</h2>
+  <form method="post" action="/account/password">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+    <label for="old-password">当前密码</label>
+    <input id="old-password" name="old_password" type="password" autocomplete="current-password" required>
+    <label for="new-password">新密码</label>
+    <input id="new-password" name="new_password" type="password" autocomplete="new-password" minlength="8" required>
+    <button class="button primary" type="submit">保存密码</button>
+  </form>
+  <h2>个人 Webhook token</h2>
+  <p class="muted">文章通过 token 归属到当前账户，提交体中的用户字段不会改变归属。</p>
+  <form method="post" action="/account/webhook-token">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+    <label for="token-label">名称</label>
+    <input id="token-label" name="label" value="SimpRead" maxlength="80">
+    <button type="submit">生成 token</button>
+  </form>
+  {{if .WebhookTokens}}
+  <table><thead><tr><th>名称</th><th>创建时间</th><th>最近使用</th><th>操作</th></tr></thead><tbody>
+  {{range .WebhookTokens}}
+  <tr><td>{{.Label}}</td><td>{{.CreatedAt}}</td><td>{{if .LastUsedAt.Valid}}{{.LastUsedAt.String}}{{else}}未使用{{end}}</td><td>{{if not .RevokedAt.Valid}}<form method="post" action="/account/webhook-token/{{.ID}}/revoke">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}"><button class="danger" type="submit">撤销</button></form>{{else}}已撤销{{end}}</td></tr>
+  {{end}}
+  </tbody></table>
+  {{end}}
+</section>
+{{end}}

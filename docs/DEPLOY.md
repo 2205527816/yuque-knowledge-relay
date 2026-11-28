@@ -2,7 +2,7 @@
 
 以下示例基于 Ubuntu 24.04。命令和配置中的**域名、路径、账号都是占位值**，请替换成你自己的。
 
-> 重要：本服务**没有内置登录**。直接把端口暴露到公网，等于把「往你的语雀写内容」的能力公开。下面第 4 步的认证配置是必须的，不是可选项。
+> 当前版本由 Go 应用统一处理 Basic Auth、session、CSRF 和 Webhook token。不要再在 Nginx 叠加第二套 `auth_basic`，否则普通用户和管理员账户会出现两层密码冲突。
 
 ## 1. 准备目录与用户
 
@@ -104,86 +104,50 @@ curl -fsS http://127.0.0.1:8010/healthz
 
 ## 5. Nginx 反向代理与认证
 
-### 5.1 生成密码文件
+Nginx 只负责 HTTPS、反向代理和必要的请求头透传。Basic Auth 由 Go 应用处理。
 
-```bash
-sudo apt-get install -y apache2-utils nginx
-sudo htpasswd -c /etc/nginx/.htpasswd yourname
-```
-
-### 5.2 站点配置
-
-创建 `/etc/nginx/sites-available/knowledge-relay`：
+### 5.1 反向代理示例
 
 ```nginx
-server {
-    listen 80;
-    server_name relay.example.com;
-    return 301 https://$host$request_uri;
-}
-
 server {
     listen 443 ssl http2;
     server_name relay.example.com;
 
-    ssl_certificate     /etc/letsencrypt/live/relay.example.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/relay.example.com/privkey.pem;
-
-    # 文章可能较长，放宽请求体
-    client_max_body_size 20m;
-
-    # 全站基础认证
-    auth_basic           "Knowledge Relay";
-    auth_basic_user_file /etc/nginx/.htpasswd;
-
     location / {
-        proxy_pass         http://127.0.0.1:8010;
+        proxy_pass http://127.0.0.1:8010;
         proxy_http_version 1.1;
-        proxy_set_header   Host              $host;
-        proxy_set_header   X-Real-IP         $remote_addr;
-        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
-        proxy_set_header   X-Forwarded-Proto $scheme;
+        proxy_set_header Host $host;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 120s;
-    }
-
-    # 简悦推送：单独用一个密钥，避免把网页登录口令写进简悦
-    location = /ingest/simpread {
-        auth_basic           off;
-        # 只允许你自己的随机串
-        if ($http_x_ingest_key != "换成你自己的随机串") {
-            return 401;
-        }
-        proxy_pass         http://127.0.0.1:8010;
-        proxy_http_version 1.1;
-        proxy_set_header   Host $host;
-        proxy_read_timeout 60s;
     }
 }
 ```
 
-启用：
+不要在同一个 location 中设置 `auth_basic`。浏览器的 Basic challenge、账户校验和 session 建立必须由 Go 应用完成。
 
-```bash
-sudo ln -s /etc/nginx/sites-available/knowledge-relay /etc/nginx/sites-enabled/
-sudo nginx -t && sudo systemctl reload nginx
+### 5.2 环境变量
+
+至少配置以下值，并把实际 `.env` 文件设置为仅服务用户可读。
+
+```text
+KB_ADMIN_USERNAME=admin
+KB_ADMIN_PASSWORD=change-me
+KB_CONFIG_ENCRYPTION_KEY=generate-a-stable-key
+KB_COOKIE_SECURE=true
 ```
 
-### 5.3 证书
+可选的 `KB_BASIC_AUTH_USERNAME`、`KB_BASIC_AUTH_PASSWORD` 用于把浏览器弹窗凭据与数据库管理员密码分离。`KB_LEGACY_INGEST_KEY` 和 `KB_LEGACY_INGEST_USER` 只用于迁移旧 SimpRead 脚本。
 
-```bash
-sudo apt-get install -y certbot python3-certbot-nginx
-sudo certbot --nginx -d relay.example.com
-```
+### 5.3 HTTPS
 
-### 5.4 为什么 `X-Ingest-Key` 要放在代理层
+使用正式证书或 Cloudflare Tunnel 提供 HTTPS。生产环境设置 `KB_COOKIE_SECURE=true`，不要通过明文 HTTP 传输 session Cookie 或 Webhook token。
 
-Go 服务本身**不校验**这个头，它只是被设计成由反向代理拦截。这样做的原因是：
+### 5.4 SimpRead Webhook
 
-- 网页端用基础认证（浏览器会记住），简悦用请求头，两套互不影响；
-- 密钥不进代码、不进配置，泄露了改 Nginx 一处即可；
-- 服务保持无状态，换代理方案不需要改代码。
-
-如果你希望应用层自己校验，可以在 `simpreadHandler` 里比较 `r.Header.Get("X-Ingest-Key")` 与一个环境变量。
+管理员登录 `/account` 创建个人 token，把它放入请求头 `X-Ingest-Key`。应用会根据 token 把文章归属到对应账户。公共用户脚本只保留 endpoint 和本地占位符，真实 token 不提交到仓库。
 
 ## 6. 防火墙
 

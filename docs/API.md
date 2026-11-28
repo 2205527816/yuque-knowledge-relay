@@ -1,6 +1,14 @@
 # HTTP 接口与命令行参数
 
-本项目只有一套 HTTP 接口，Web 页面和脚本调用的是同一批地址。所有接口默认不鉴权，请按 [DEPLOY.md](DEPLOY.md) 放在需要认证的入口后面。
+本项目只有一套 HTTP 接口，Web 页面和脚本调用的是同一批地址。页面和写接口由 Go 应用处理 Basic Auth、session 和 CSRF。SimpRead Webhook 使用账户 token。
+
+## 认证与账户
+
+- 未建立有效 session 时，页面请求返回 `401` 和 `WWW-Authenticate: Basic`，由浏览器显示原生登录弹窗。
+- Basic 凭据校验成功后，应用建立 HttpOnly session 和 CSRF token。
+- 所有表单写操作需要 `_csrf`。普通用户访问 `/admin/settings` 和 `/admin/users` 返回拒绝。
+- 文章、批次、词条、释义缓存和进度查询按当前账户 owner 过滤。
+- `/account` 可创建和撤销当前账户的 SimpRead Webhook token。
 
 ## 约定
 
@@ -82,7 +90,21 @@
 
 错误响应为 `{"ok": false, "error": "empty content"}` 等，状态码 400 / 413 / 500。
 
-> 注意：该接口**不校验**任何密钥。`X-Ingest-Key` 只是给反向代理鉴权用的约定头。
+> `X-Ingest-Key` 由 Go 应用直接校验，并映射到对应账户。旧版固定 token 可以通过部署环境变量兼容到指定管理员账户。
+
+## 账户与后台
+
+### `GET /account`
+
+显示当前账户信息，并提供创建或撤销个人 SimpRead Webhook token 的表单。新 token 只在创建成功的响应中显示。
+
+### `GET /admin/settings`
+
+管理员模型配置页。可配置 Provider、Base URL、分类模型、释义模型、API Key 和业务提示词。API Key 在保存时加密。
+
+### `GET /admin/users`
+
+管理员用户管理页。可创建普通用户、停用或启用账户、重置普通用户密码。
 
 ## 审核与写回
 

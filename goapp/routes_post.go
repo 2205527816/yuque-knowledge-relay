@@ -74,6 +74,9 @@ func parseTermForm(r *http.Request) (map[int64]bool, map[int64]string) {
 func saveHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if _, ok := requireOwnedDocument(db, r, w, id); !ok {
+			return
+		}
 		selected, explanations := parseTermForm(r)
 		saveTerms(db, id, selected, explanations)
 		redirect(w, r, fmt.Sprintf("/docs/%d", id), "已保存", "")
@@ -83,6 +86,9 @@ func saveHandler(db *sql.DB) http.HandlerFunc {
 func writeHandler(db *sql.DB, c Config) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if _, ok := requireOwnedDocument(db, r, w, id); !ok {
+			return
+		}
 		r.ParseMultipartForm(32 << 20)
 		selected, explanations := parseTermForm(r)
 		if len(selected) > 0 || len(explanations) > 0 {
@@ -102,7 +108,7 @@ func writeHandler(db *sql.DB, c Config) http.HandlerFunc {
 			return
 		}
 		msg := "已提交写回"
-		if target, ok := nextDocURL(db, id); ok {
+		if target, ok := nextDocURLForOwner(db, id, ownerID(r)); ok {
 			redirect(w, r, target, msg+"，继续下一篇", "")
 			return
 		}
@@ -113,6 +119,9 @@ func writeHandler(db *sql.DB, c Config) http.HandlerFunc {
 func retryHandler(db *sql.DB, c Config) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if _, ok := requireOwnedDocument(db, r, w, id); !ok {
+			return
+		}
 		processLock.Lock()
 		status, err := retryDocument(db, c, id)
 		processLock.Unlock()
@@ -127,6 +136,9 @@ func retryHandler(db *sql.DB, c Config) http.HandlerFunc {
 func retentionHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if _, ok := requireOwnedDocument(db, r, w, id); !ok {
+			return
+		}
 		status := r.FormValue("retention_status")
 		if status != "active" && status != "archived" && status != "trash" {
 			redirect(w, r, fmt.Sprintf("/docs/%d", id), "", "保留状态不合法")
@@ -143,7 +155,7 @@ func retentionHandler(db *sql.DB) http.HandlerFunc {
 			redirect(w, r, fmt.Sprintf("/docs/%d", id), "已恢复到进行中", "")
 			return
 		}
-		if target, ok := nextDocURL(db, id); ok {
+		if target, ok := nextDocURLForOwner(db, id, ownerID(r)); ok {
 			redirect(w, r, target, "已处理，继续下一篇", "")
 			return
 		}
@@ -176,9 +188,10 @@ func batchHandler(db *sql.DB, c Config) http.HandlerFunc {
 				ids = append(ids, id)
 			}
 		}
+		ids = ownedDocumentIDs(db, ids, ownerID(r))
 		switch action {
 		case "retry_failed_active":
-			rows, err := db.Query("SELECT id FROM documents WHERE retention_status='active' AND status='failed' ORDER BY id")
+			rows, err := db.Query("SELECT id FROM documents WHERE owner_id=? AND retention_status='active' AND status='failed' ORDER BY id", ownerID(r))
 			if err != nil {
 				redirect(w, r, target, "", err.Error())
 				return
@@ -283,7 +296,7 @@ func uploadHandler(db *sql.DB, c Config) http.HandlerFunc {
 			redirect(w, r, "/", "", "写入 inbox 失败")
 			return
 		}
-		batchID := startBatch(db, c, path)
+		batchID := startBatchForOwner(db, c, path, ownerID(r))
 		redirect(w, r, fmt.Sprintf("/?batch=%d", batchID), "已接收，开始处理", "")
 	}
 }
@@ -306,17 +319,25 @@ func scanHandler(db *sql.DB, c Config) http.HandlerFunc {
 			redirect(w, r, "/", "inbox 里没有新文件", "")
 			return
 		}
-		batchID := startBatchMany(db, c, paths)
+		batchID := startBatchManyForOwner(db, c, paths, ownerID(r))
 		redirect(w, r, fmt.Sprintf("/?batch=%d", batchID), fmt.Sprintf("已接收 %d 个文件", len(paths)), "")
 	}
 }
 
 func startBatch(db *sql.DB, c Config, path string) int64 {
-	return startBatchWithSource(db, c, []string{path}, "inbox")
+	return startBatchForOwner(db, c, path, 0)
+}
+
+func startBatchForOwner(db *sql.DB, c Config, path string, owner int64) int64 {
+	return startBatchWithSourceOwner(db, c, []string{path}, "inbox", owner)
 }
 
 func startBatchMany(db *sql.DB, c Config, paths []string) int64 {
-	return startBatchWithSource(db, c, paths, "inbox")
+	return startBatchManyForOwner(db, c, paths, 0)
+}
+
+func startBatchManyForOwner(db *sql.DB, c Config, paths []string, owner int64) int64 {
+	return startBatchWithSourceOwner(db, c, paths, "inbox", owner)
 }
 
 type batchJob struct {
@@ -357,21 +378,25 @@ func resetProcessWorker() {
 
 // startBatchMany 建批次、入库，然后交给单工队列；total 按实际新建数量回写。
 func startBatchWithSource(db *sql.DB, c Config, paths []string, source string) int64 {
+	return startBatchWithSourceOwner(db, c, paths, source, 0)
+}
+
+func startBatchWithSourceOwner(db *sql.DB, c Config, paths []string, source string, owner int64) int64 {
 	var batchID int64
 	createdBatch := false
 	if source == "simpread" {
-		if err := db.QueryRow("SELECT id FROM batches WHERE source='simpread' AND status='running' ORDER BY id DESC LIMIT 1").Scan(&batchID); err != nil {
+		if err := db.QueryRow("SELECT id FROM batches WHERE owner_id=? AND source='simpread' AND status='running' ORDER BY id DESC LIMIT 1", owner).Scan(&batchID); err != nil {
 			batchID = 0
 		}
 	}
 	if batchID == 0 {
-		res, _ := db.Exec("INSERT INTO batches (source, total) VALUES (?, 0)", source)
+		res, _ := db.Exec("INSERT INTO batches (owner_id, source, total) VALUES (?, ?, 0)", owner, source)
 		batchID, _ = res.LastInsertId()
 		createdBatch = true
 	}
 	var ids []int64
 	for _, p := range paths {
-		id, created, err := importFile(db, c, p)
+		id, created, err := importFileForOwner(db, c, p, owner)
 		if err != nil {
 			continue
 		}
@@ -414,7 +439,7 @@ func archiveInput(path string) {
 
 func progressHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		writes := pendingWriteCount(db)
+		writes := pendingWriteCountForOwner(db, ownerID(r))
 		var batch struct {
 			ID     int64  `json:"id"`
 			Status string `json:"status"`
@@ -427,9 +452,9 @@ func progressHandler(db *sql.DB) http.HandlerFunc {
 				json.NewEncoder(w).Encode(map[string]any{"batch": nil, "writes": writes})
 				return
 			}
-			qerr = db.QueryRow("SELECT id, status, total FROM batches WHERE id=? LIMIT 1", id).Scan(&batch.ID, &batch.Status, &batch.Total)
+			qerr = db.QueryRow("SELECT id, status, total FROM batches WHERE id=? AND owner_id=? LIMIT 1", id, ownerID(r)).Scan(&batch.ID, &batch.Status, &batch.Total)
 		} else {
-			qerr = db.QueryRow("SELECT id, status, total FROM batches ORDER BY id DESC LIMIT 1").Scan(&batch.ID, &batch.Status, &batch.Total)
+			qerr = db.QueryRow("SELECT id, status, total FROM batches WHERE owner_id=? ORDER BY id DESC LIMIT 1", ownerID(r)).Scan(&batch.ID, &batch.Status, &batch.Total)
 		}
 		if qerr != nil {
 			json.NewEncoder(w).Encode(map[string]any{"batch": nil, "writes": writes})
@@ -440,14 +465,14 @@ func progressHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		var done int
-		db.QueryRow(`SELECT COUNT(*) FROM documents WHERE batch_id=? AND status IN ('terms_ready','pending_class','failed','written')`, batch.ID).Scan(&done)
+		db.QueryRow(`SELECT COUNT(*) FROM documents WHERE owner_id=? AND batch_id=? AND status IN ('terms_ready','pending_class','failed','written')`, ownerID(r), batch.ID).Scan(&done)
 		var cur struct {
 			Title       string `json:"title"`
 			StageDetail string `json:"stage_detail"`
 			StagePct    int    `json:"stage_pct"`
 		}
 		db.QueryRow(`SELECT title, COALESCE(stage_detail,''), COALESCE(stage_pct,0) FROM documents
-			WHERE batch_id=? AND stage NOT IN ('done','failed') ORDER BY id LIMIT 1`, batch.ID).
+			WHERE owner_id=? AND batch_id=? AND stage NOT IN ('done','failed') ORDER BY id LIMIT 1`, ownerID(r), batch.ID).
 			Scan(&cur.Title, &cur.StageDetail, &cur.StagePct)
 		pct := 0
 		if batch.Total > 0 {
