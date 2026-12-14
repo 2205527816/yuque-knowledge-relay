@@ -18,68 +18,64 @@ import (
 
 var reHTMLContent = regexp.MustCompile(`(?i)^\s*(<!doctype|<html)`)
 
-// changeLibrary 在新库建档、插目录，再删旧文档。
-func changeLibrary(db *sql.DB, c Config, docID, newLibID int64) (string, error) {
-	doc, err := getDocument(db, docID)
-	if err != nil {
-		return "", err
+func changeLibrary(db *sql.DB, c Config, docID, newLibID int64, selected map[int64]bool, explanations map[int64]string) (bool, error) {
+	unlock := lockYuqueDocument(docID, false)
+	if unlock == nil {
+		return false, errInvalid("文章正在改分类或写回")
 	}
-	newLib, err := getLibrary(db, newLibID)
+	defer unlock()
+
+	tx, err := db.Begin()
 	if err != nil {
-		return "", err
+		return false, err
+	}
+	defer tx.Rollback()
+	doc, err := getDocumentForOwner(tx, docID, -1)
+	if err != nil {
+		return false, err
+	}
+	if doc.FormulaState != "" {
+		return false, errInvalid(formulaReviewMessage)
+	}
+	if newLibID <= 0 {
+		return false, errInvalid("请选择知识库")
+	}
+	newLib, err := getLibrary(tx, newLibID)
+	if err != nil {
+		return false, err
+	}
+	if err := saveTermsInTx(tx, docID, selected, explanations); err != nil {
+		return false, err
 	}
 	if doc.LibraryID.Valid && doc.LibraryID.Int64 == newLib.ID {
-		return "", nil
+		return false, tx.Commit()
 	}
-	var oldLib *Library
-	if doc.LibraryID.Valid {
-		if l, err := getLibrary(db, doc.LibraryID.Int64); err == nil {
-			oldLib = &l
-		}
-	}
-	client := clientsFor(c)
-	if client == nil {
-		return "", &YuqueError{"未配置语雀 token"}
-	}
-	wasWritten := doc.Status == "written"
-	body := doc.RawMD
-	if wasWritten {
-		sel, _ := selectedTerms(db, docID)
-		body, _ = renderMarkdown(doc.RawMD, sel, c.AnnotateFirstParaOnly)
-	}
-	ref, err := findOrCreateDoc(client, newLib.Namespace, newLib.Slug, doc.Title, body, "kb-"+shortHash(doc.ContentHash))
+	pending, err := writePending(tx, docID)
 	if err != nil {
-		return "", err
+		return false, err
 	}
-	warning := ensureTOC(client, newLib, ref.ID, false)
-	if oldLib != nil && doc.YuqueDocID.Valid {
-		if err := client.DeleteDoc(oldLib.Namespace, oldLib.Slug, doc.YuqueDocID.Int64); err != nil {
-			note := fmt.Sprintf("旧文档未删除，请手动清理：%v", err)
-			if warning != "" {
-				warning += "；" + note
-			} else {
-				warning = note
-			}
+	if pending {
+		return false, errInvalid("文章还有待处理的写回任务")
+	}
+
+	status := doc.Status
+	if status == "terms_ready" || status == "pending_class" {
+		status = "terms_ready"
+		if isPending(c, newLib) {
+			status = "pending_class"
 		}
 	}
-	status := "terms_ready"
-	if wasWritten {
-		status = "written"
-	} else if n, _ := db.Query("SELECT COUNT(*) FROM terms WHERE document_id=?", docID); n != nil {
-		count := 0
-		n.Scan(&count)
-		n.Close()
-		if count > 0 {
-			status = "terms_ready"
-		}
+	docError := doc.Error
+	if isWriteConflict(docError.String) {
+		docError = sql.NullString{}
 	}
-	if isPending(c, newLib) {
-		status = "pending_class"
+	if _, err := tx.Exec("UPDATE documents SET library_id=?, status=?, error=? WHERE id=?", newLib.ID, status, docError, doc.ID); err != nil {
+		return false, err
 	}
-	db.Exec("UPDATE documents SET library_id=?, yuque_doc_id=?, yuque_body_hash=NULL, status=?, error=? WHERE id=?",
-		newLib.ID, ref.ID, status, nullable(warning), docID)
-	addEvent(db, docID, "library_changed", map[string]any{"to": newLib.Name, "warning": warning})
-	return warning, nil
+	if err := addEvent(tx, doc.ID, "library_changed", map[string]any{"from": doc.LibraryName, "to": newLib.Name}); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 func libraryHandler(db *sql.DB, c Config) http.HandlerFunc {
@@ -88,21 +84,27 @@ func libraryHandler(db *sql.DB, c Config) http.HandlerFunc {
 		if _, ok := requireOwnedDocument(db, r, w, id); !ok {
 			return
 		}
-		libID, _ := strconv.ParseInt(r.FormValue("library_id"), 10, 64)
-		if libID == 0 {
-			redirect(w, r, fmt.Sprintf("/docs/%d", id), "", "请选择知识库")
-			return
-		}
-		warning, err := changeLibrary(db, c, id, libID)
+		target := reviewArticleURL(r, id)
+		selected, explanations, err := parseTermForm(r)
 		if err != nil {
-			redirect(w, r, fmt.Sprintf("/docs/%d", id), "", "改分类失败："+err.Error())
+			redirect(w, r, target, "", "保存草稿失败："+err.Error())
 			return
 		}
-		msg := "已改分类"
-		if warning != "" {
-			msg += "（" + warning + "）"
+		libID, _ := strconv.ParseInt(r.PostForm.Get("library_id"), 10, 64)
+		changed, err := changeLibrary(db, c, id, libID, selected, explanations)
+		if err != nil {
+			if saveErr := saveTerms(db, id, selected, explanations); saveErr != nil {
+				redirect(w, r, target, "", "保存草稿失败："+saveErr.Error())
+			} else {
+				redirect(w, r, target, "", "草稿已保存，改分类失败："+err.Error())
+			}
+			return
 		}
-		redirect(w, r, fmt.Sprintf("/docs/%d", id), msg, "")
+		msg := "已保存草稿"
+		if changed {
+			msg = "已保存草稿并改分类"
+		}
+		redirect(w, r, target, msg, "")
 	}
 }
 

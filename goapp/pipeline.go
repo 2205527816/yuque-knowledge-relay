@@ -86,73 +86,128 @@ func ensureTOC(client YuqueClient, lib Library, docID int64, check bool) string 
 	return ""
 }
 
-// createDoc 建档并落 yuque_doc_id；已建过的直接返回。
-func createDoc(db *sql.DB, c Config, docID int64) (int64, error) {
-	doc, err := getDocument(db, docID)
-	if err != nil {
-		return 0, err
-	}
-	id, _, err := createDocWithBodyResult(db, c, docID, withSourceCite(doc.RawMD, doc.SourceURL))
-	return id, err
+type yuqueBinding struct {
+	id   int64
+	hash string
 }
 
-// createDocWithBodyResult 用指定正文建档，并返回是否真正创建了新文档。
-// 这让最终写回可以避免对新文档重复 PUT。
-func createDocWithBodyResult(db *sql.DB, c Config, docID int64, body string) (int64, bool, error) {
-	doc, err := getDocument(db, docID)
-	if err != nil {
-		return 0, false, err
-	}
+func hasLibraryCorrection(db queryRower, docID int64) (bool, error) {
+	var corrected bool
+	err := db.QueryRow("SELECT EXISTS (SELECT 1 FROM events WHERE document_id=? AND type='library_changed')", docID).Scan(&corrected)
+	return corrected, err
+}
+
+func targetYuqueBinding(db queryRower, doc Document, lib Library) (yuqueBinding, error) {
 	if doc.YuqueDocID.Valid {
-		return doc.YuqueDocID.Int64, false, nil
+		if !doc.YuqueLibraryID.Valid {
+			return yuqueBinding{}, errInvalid("无法确定已关联文档所在的语雀库")
+		}
+		bound, err := getLibrary(db, doc.YuqueLibraryID.Int64)
+		if err != nil {
+			return yuqueBinding{}, err
+		}
+		if bound.Namespace == lib.Namespace && bound.Slug == lib.Slug {
+			return yuqueBinding{doc.YuqueDocID.Int64, doc.YuqueBodyHash.String}, nil
+		}
 	}
-	if !doc.LibraryID.Valid {
-		return 0, false, fmt.Errorf("文档未分类")
+	var binding yuqueBinding
+	err := db.QueryRow(`SELECT json_extract(e.payload_json, '$.old_doc_id'),
+		COALESCE(json_extract(e.payload_json, '$.old_body_hash'), '')
+		FROM events e JOIN libraries l ON l.id=json_extract(e.payload_json, '$.old_library_id')
+		WHERE e.document_id=? AND e.type='yuque_binding_changed' AND l.yuque_namespace=? AND l.yuque_slug=?
+		ORDER BY e.id DESC LIMIT 1`, doc.ID, lib.Namespace, lib.Slug).Scan(&binding.id, &binding.hash)
+	if err == sql.ErrNoRows {
+		err = nil
 	}
-	lib, err := getLibrary(db, doc.LibraryID.Int64)
-	if err != nil {
-		return 0, false, err
-	}
-	if lib.Namespace == "" || lib.Slug == "" {
-		return 0, false, &YuqueError{"库「" + lib.Name + "」未配置 namespace/slug"}
-	}
-	client := clientsFor(c)
-	if client == nil {
-		return 0, false, &YuqueError{"未配置语雀 token"}
-	}
-	ref, err := findOrCreateDoc(client, lib.Namespace, lib.Slug, doc.Title, body, "kb-"+shortHash(doc.ContentHash))
-	if err != nil {
-		return 0, false, err
-	}
-	if ref.ID <= 0 {
-		return 0, false, &YuqueError{"语雀返回了空文档 ID"}
-	}
-	status := "created"
-	if isPending(c, lib) {
-		status = "pending_class"
-	}
-	if _, err := db.Exec("UPDATE documents SET yuque_doc_id=?, yuque_body_hash=?, status=? WHERE id=?",
-		ref.ID, contentHash(body), status, docID); err != nil {
-		return 0, false, err
-	}
-	addEvent(db, docID, "created", map[string]any{"library": lib.Name, "doc_id": ref.ID})
-	if remote, err := client.GetDoc(lib.Namespace, lib.Slug, ref.ID); err == nil && remote.Body != nil {
-		db.Exec("UPDATE documents SET yuque_body_hash=? WHERE id=?", contentHash(*remote.Body), docID)
-	}
-	if note := ensureTOC(client, lib, ref.ID, false); note != "" {
-		addEvent(db, docID, "toc_failed", map[string]any{"error": note})
-	}
-	return ref.ID, ref.Created, nil
+	return binding, err
 }
 
-// writeBack 渲染 → 冲突检查 → 更新语雀 → 回读 → 保存 glossary → 兜底目录。
+func saveYuqueBinding(db *sql.DB, doc Document, lib Library, binding yuqueBinding, created bool) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE documents SET yuque_doc_id=?, yuque_library_id=?, yuque_body_hash=? WHERE id=?`, binding.id, lib.ID, nullable(binding.hash), doc.ID); err != nil {
+		return err
+	}
+	if doc.YuqueDocID.Valid && doc.YuqueLibraryID.Valid && doc.YuqueDocID.Int64 != binding.id {
+		if err := addEvent(tx, doc.ID, "yuque_binding_changed", map[string]any{
+			"old_library_id": doc.YuqueLibraryID.Int64, "old_doc_id": doc.YuqueDocID.Int64,
+			"old_body_hash": nullable(doc.YuqueBodyHash.String), "library_id": lib.ID, "doc_id": binding.id,
+		}); err != nil {
+			return err
+		}
+	}
+	if created {
+		if err := addEvent(tx, doc.ID, "created", map[string]any{"library": lib.Name, "doc_id": binding.id}); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func markdownBody(remote RemoteDoc) bool {
+	return (remote.Format == "" || remote.Format == "markdown") && remote.Body != nil && strings.TrimSpace(*remote.Body) != ""
+}
+
+func sameMarkdown(first, second string) bool {
+	normalized := func(body string) string {
+		return strings.TrimRight(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	}
+	return normalized(first) == normalized(second)
+}
+
+func matchesDraft(body string, doc Document) bool {
+	return sameMarkdown(body, doc.RawMD) || sameMarkdown(body, withSourceCite(doc.RawMD, doc.SourceURL))
+}
+
+func checkYuqueBody(remote RemoteDoc, binding yuqueBinding, doc Document, rendered string, force bool) (bool, error) {
+	if markdownBody(remote) && sameMarkdown(*remote.Body, rendered) {
+		return true, nil
+	}
+	if force {
+		return false, nil
+	}
+	if remote.Format != "" && remote.Format != "markdown" {
+		return false, &YuqueConflict{remoteConflictLake}
+	}
+	if !markdownBody(remote) {
+		return false, &YuqueConflict{remoteConflictUnverified}
+	}
+	if binding.hash == "" {
+		if !matchesDraft(*remote.Body, doc) {
+			return false, &YuqueConflict{remoteConflictUnverified}
+		}
+	} else if contentHash(*remote.Body) != binding.hash {
+		return false, &YuqueConflict{remoteConflictBody}
+	}
+	return false, nil
+}
+
+func readYuqueHash(client YuqueClient, lib Library, id int64, submitted string) string {
+	if remote, err := client.GetDoc(lib.Namespace, lib.Slug, id); err == nil && markdownBody(remote) {
+		return contentHash(*remote.Body)
+	}
+	return contentHash(submitted)
+}
+
+// writeBack 渲染 → 冲突检查 → 更新语雀 → 回读 → 兜底目录。
 func writeBack(db *sql.DB, c Config, docID int64, anns []Annotation, force bool) ([]string, error) {
+	return writeConfirmed(db, c, writeJob{docID: docID, anns: anns, force: force})
+}
+
+func writeConfirmed(db *sql.DB, c Config, job writeJob) ([]string, error) {
+	docID, anns, force := job.docID, job.anns, job.force
 	if yuqueB.blocked() {
 		return nil, &YuqueError{"语雀限流中（429），词条已生成；等限流解除后点“写回”即可建档并进目录。"}
 	}
 	doc, err := getDocument(db, docID)
 	if err != nil {
 		return nil, err
+	}
+	if doc.FormulaState != "" {
+		return nil, errInvalid(formulaReviewMessage)
 	}
 	if !doc.LibraryID.Valid {
 		return nil, fmt.Errorf("文档未分类")
@@ -161,11 +216,21 @@ func writeBack(db *sql.DB, c Config, docID int64, anns []Annotation, force bool)
 	if err != nil {
 		return nil, err
 	}
+	if lib.Namespace == "" || lib.Slug == "" {
+		return nil, &YuqueError{"库「" + lib.Name + "」未配置 namespace/slug"}
+	}
 	client := clientsFor(c)
 	if client == nil {
 		return nil, &YuqueError{"未配置语雀 token"}
 	}
 
+	binding, err := targetYuqueBinding(db, doc, lib)
+	if err != nil {
+		return nil, err
+	}
+	if job.target != nil && (job.target.Owner != doc.OwnerID || job.target.Target != writeDestination(doc, lib, binding, job)) {
+		return nil, &YuqueConflict{"文章或写回目标已变化，已停止写回，请重新审核"}
+	}
 	var warnings []string
 	var active []Annotation
 	var empty []string
@@ -177,47 +242,39 @@ func writeBack(db *sql.DB, c Config, docID int64, anns []Annotation, force bool)
 		active = append(active, a)
 	}
 	rendered, missing := renderMarkdown(withSourceCite(doc.RawMD, doc.SourceURL), active, c.AnnotateFirstParaOnly)
+	rendered, imageNotes := localizeImages(c, doc, rendered)
+	warnings = append(warnings, imageNotes...)
 
-	needsCreate := !doc.YuqueDocID.Valid
-	if !needsCreate {
-		remote, getErr := client.GetDoc(lib.Namespace, lib.Slug, doc.YuqueDocID.Int64)
-		if getErr != nil {
-			if !isNotFound(getErr) {
-				return nil, getErr
+	slug := "kb-" + shortHash(doc.ContentHash)
+	var remote RemoteDoc
+	alreadyWritten := false
+	if binding.id > 0 {
+		remote, err = client.GetDoc(lib.Namespace, lib.Slug, binding.id)
+		if isNotFound(err) {
+			if job.target != nil && force {
+				return nil, &YuqueConflict{"原语雀文档已不存在，请重新确认写回目标"}
 			}
-			// 远端被删除后，本地 ID 已失效，清空基线并按当前带注释正文重建。
-			oldDocID := doc.YuqueDocID.Int64
-			if _, dbErr := db.Exec("UPDATE documents SET yuque_doc_id=NULL, yuque_body_hash=NULL WHERE id=?", docID); dbErr != nil {
-				return nil, dbErr
-			}
-			if doc, err = getDocument(db, docID); err != nil {
-				return nil, err
-			}
-			addEvent(db, docID, "remote_missing", map[string]any{"old_doc_id": oldDocID})
-			needsCreate = true
-		} else {
-			if remote.Format != "" && remote.Format != "markdown" && !force {
-				return nil, &YuqueConflict{"远端文档已转为 lake 格式，确认后可强制覆盖"}
-			}
-			if doc.YuqueBodyHash.Valid && remote.Body != nil && contentHash(*remote.Body) != doc.YuqueBodyHash.String && !force {
-				return nil, &YuqueConflict{"远端正文已被修改，确认后可强制覆盖"}
-			}
+			addEvent(db, docID, "remote_missing", map[string]any{"old_doc_id": binding.id, "library_id": lib.ID})
+			binding = yuqueBinding{}
+		} else if err != nil {
+			return nil, err
+		} else if alreadyWritten, err = checkYuqueBody(remote, binding, doc, rendered, force); err != nil {
+			return nil, err
 		}
 	}
 
-	rendered, imageNotes := localizeImages(c, doc, rendered)
-	warnings = append(warnings, imageNotes...)
 	yuqueURL := fmt.Sprintf("https://www.yuque.com/%s/%s/kb-%s", lib.Namespace, lib.Slug, shortHash(doc.ContentHash))
 	bk := backupConfig(c)
 	backupNote := ""
 	runBackup := func() {
 		res := backupArticle(db, c, doc, lib.Name, rendered, yuqueURL, len(active))
-		if res == nil || res["status"] != "failed" {
-			return
+		if res == nil && bk.Required {
+			res = map[string]any{"status": "failed", "error": "未配置 GitHub 备份仓库"}
 		}
-		msg := fmt.Sprintf("GitHub 备份失败：%v", res["error"])
-		addEvent(db, docID, "backup_github", res)
-		backupNote = msg
+		if res != nil && res["status"] == "failed" {
+			backupNote = fmt.Sprintf("GitHub 备份失败：%v", res["error"])
+			addEvent(db, docID, "backup_github", res)
+		}
 	}
 	if bk.Enabled && bk.Order != "after" {
 		runBackup()
@@ -225,45 +282,57 @@ func writeBack(db *sql.DB, c Config, docID int64, anns []Annotation, force bool)
 			return nil, &YuqueError{backupNote}
 		}
 	}
-	createdNew := false
-	if needsCreate {
-		var createErr error
-		_, createdNew, createErr = createDocWithBodyResult(db, c, docID, rendered)
-		if createErr != nil {
-			return nil, createErr
-		}
-		if doc, err = getDocument(db, docID); err != nil {
+	created := false
+	if binding.id <= 0 {
+		ref, err := findOrCreateDoc(client, lib.Namespace, lib.Slug, doc.Title, rendered, slug)
+		if err != nil {
 			return nil, err
 		}
+		if ref.ID <= 0 {
+			return nil, &YuqueError{"语雀返回了空文档 ID"}
+		}
+		binding.id, created = ref.ID, ref.Created
+		if !created {
+			remote, err = client.GetDoc(lib.Namespace, lib.Slug, binding.id)
+			if err != nil {
+				return nil, err
+			}
+			if alreadyWritten, err = checkYuqueBody(remote, binding, doc, rendered, force); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if !created && !alreadyWritten {
+		if err := client.UpdateDoc(lib.Namespace, lib.Slug, binding.id, doc.Title, rendered); err != nil {
+			return nil, err
+		}
+	}
+	if alreadyWritten {
+		binding.hash = contentHash(*remote.Body)
+	} else if job.target != nil {
+		confirmed, readErr := client.GetDoc(lib.Namespace, lib.Slug, binding.id)
+		if readErr != nil || !markdownBody(confirmed) || !sameMarkdown(*confirmed.Body, rendered) {
+			return nil, &YuqueConflict{"语雀写入后未能核对正文，已保留草稿，请核对远端内容"}
+		}
+		binding.hash = contentHash(*confirmed.Body)
+	} else {
+		binding.hash = readYuqueHash(client, lib, binding.id, rendered)
+	}
+	if err := saveYuqueBinding(db, doc, lib, binding, created); err != nil {
+		return nil, err
 	}
 
-	if !createdNew {
-		if err := client.UpdateDoc(lib.Namespace, lib.Slug, doc.YuqueDocID.Int64, doc.Title, rendered); err != nil {
-			return nil, err
-		}
-	}
 	if bk.Enabled && bk.Order == "after" {
 		runBackup()
 		if bk.Required && backupNote != "" {
 			return nil, &YuqueError{backupNote}
 		}
 	}
-	note := ensureTOC(client, lib, doc.YuqueDocID.Int64, true)
-	for _, a := range active {
-		saveGlossaryForOwner(db, doc.OwnerID, a.Term, doc.LibraryID, a.Explanation, map[string]any{})
-	}
-	bodyHash := contentHash(rendered)
-	if latest, err := client.GetDoc(lib.Namespace, lib.Slug, doc.YuqueDocID.Int64); err == nil && latest.Body != nil && strings.TrimSpace(*latest.Body) != "" {
-		bodyHash = contentHash(*latest.Body)
-	}
-	if _, err := db.Exec("UPDATE documents SET yuque_body_hash=?, status='written', error=NULL WHERE id=?", bodyHash, docID); err != nil {
+	note := ensureTOC(client, lib, binding.id, !created)
+	if err := finishWrite(db, docID, c.Retention.AutoArchiveWritten, job.target, map[string]any{
+		"missing": missing, "terms": len(active), "doc_id": binding.id, "library_id": lib.ID,
+	}); err != nil {
 		return nil, err
-	}
-	addEvent(db, docID, "written_to_yuque", map[string]any{"missing": missing, "terms": len(active)})
-
-	if c.Retention.AutoArchiveWritten && doc.Retention != "archived" {
-		db.Exec("UPDATE documents SET retention_status='archived', archived_at=datetime('now'), deleted_at=NULL WHERE id=?", docID)
-		addEvent(db, docID, "retention_archived", map[string]any{"reason": "auto_archive_written"})
 	}
 	warnings = append(warnings, missing...)
 	for _, t := range empty {
@@ -278,44 +347,56 @@ func writeBack(db *sql.DB, c Config, docID int64, anns []Annotation, force bool)
 	return warnings, nil
 }
 
+func finishWrite(db *sql.DB, docID int64, archive bool, target *confirmedWrite, payload map[string]any) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	status := "written"
+	if target != nil {
+		terms, err := listTerms(tx, docID)
+		if err != nil {
+			return err
+		}
+		if target.Draft != writeDigest(terms) {
+			status = "terms_ready"
+			archive = false
+			payload["newer_draft"] = true
+		}
+		payload["draft"] = target.Draft
+	}
+	if _, err := tx.Exec("UPDATE documents SET status=?, error=NULL WHERE id=?", status, docID); err != nil {
+		return err
+	}
+	if err := addEvent(tx, docID, "written_to_yuque", payload); err != nil {
+		return err
+	}
+	if archive {
+		result, err := tx.Exec("UPDATE documents SET retention_status='archived', archived_at=datetime('now'), deleted_at=NULL WHERE id=? AND retention_status='active'", docID)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count > 0 {
+			if err := addEvent(tx, docID, "retention_archived", map[string]any{"reason": "auto_archive_written"}); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.Exec("DELETE FROM pending_writes WHERE document_id=?", docID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // markFailed 失败收口：状态置 failed 并留错因。
 func markFailed(db *sql.DB, docID int64, err error) {
 	db.Exec("UPDATE documents SET status='failed', error=? WHERE id=?", truncate(err.Error(), 500), docID)
 	addEvent(db, docID, "error", map[string]any{"error": truncate(err.Error(), 500)})
-}
-
-// createDocSoftly 建档失败（限流/网络）不阻断抽词，返回一句提示。
-func createDocSoftly(db *sql.DB, c Config, docID int64) string {
-	if yuqueB.blocked() {
-		return "语雀限流中（429），词条已生成；等限流解除后点“写回”即可建档并进目录。"
-	}
-	if _, err := createDoc(db, c, docID); err != nil {
-		if strings.Contains(err.Error(), "429") {
-			// 熔断由客户端层 breakerGuard 统一触发，这里只负责给提示
-			return "语雀限流中（429），词条已生成；稍后点“写回”重试。"
-		}
-		return "语雀建档失败，词条仍已生成；稍后点“确认并写回语雀”重建：" + truncate(err.Error(), 120)
-	}
-	return ""
-}
-
-// selectedTerms 返回勾选的词条（按段落序）。
-func selectedTerms(db *sql.DB, docID int64) ([]Annotation, error) {
-	rows, err := db.Query(`SELECT term, COALESCE(explanation,'') FROM terms
-		WHERE document_id=? AND selected=1 ORDER BY COALESCE(para_index,0), id`, docID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Annotation
-	for rows.Next() {
-		var a Annotation
-		if err := rows.Scan(&a.Term, &a.Explanation); err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
 }
 
 // shortHash 取前 10 位；异常短哈希也不会 panic。

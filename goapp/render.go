@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // 注释硬规则：***词*** 标记 + 段后引用块；跳过标题/代码/表格/引用/HTML/链接文字/已有强调。
@@ -60,7 +62,7 @@ func startsBlock(line string) bool {
 	s := strings.TrimLeft(line, " \t")
 	return strings.HasPrefix(s, "```") || strings.HasPrefix(s, "~~~") ||
 		strings.HasPrefix(s, ">") || strings.HasPrefix(s, "|") || strings.HasPrefix(s, "<") ||
-		reHeading.MatchString(line) || isHR(line) || reList.MatchString(line)
+		reHeading.MatchString(line) || isHR(line) || reList.MatchString(line) || mathFence(line)
 }
 
 func countIndent(line string) int { return len(line) - len(strings.TrimLeft(line, " \t")) }
@@ -99,6 +101,10 @@ func takeList(lines []string, i int) ([]string, int) {
 }
 
 // splitBlocks 把 Markdown 切成块；只有 para / list 可注。
+func mathFence(line string) bool {
+	return countIndent(line) <= 3 && !strings.HasPrefix(line, "\t") && strings.TrimSpace(line) == "$$"
+}
+
 func splitBlocks(lines []string) []mdBlock {
 	var out []mdBlock
 	i, n := 0, len(lines)
@@ -124,6 +130,18 @@ func splitBlocks(lines []string) []mdBlock {
 				i++
 			}
 			out = append(out, mdBlock{"code", block})
+		case mathFence(line):
+			end := i + 1
+			for end < n && !mathFence(lines[end]) {
+				end++
+			}
+			if end < n {
+				out = append(out, mdBlock{"math", lines[i : end+1]})
+				i = end + 1
+			} else {
+				out = append(out, mdBlock{"para", []string{line}})
+				i++
+			}
 		case reHeading.MatchString(line):
 			out = append(out, mdBlock{"heading", []string{line}})
 			i++
@@ -175,11 +193,24 @@ func splitBlocks(lines []string) []mdBlock {
 // Go 的 RE2 不支持 lookaround，单星号斜体在正则外侧手工扫。
 func protectedSpans(line string) [][2]int {
 	var spans [][2]int
-	last := 0
-	for _, m := range reProtected.FindAllStringIndex(line, -1) {
-		spans = append(spans, [2]int{m[0], m[1]})
-		last = m[1]
-		_ = last
+	for _, match := range reProtected.FindAllStringIndex(line, -1) {
+		spans = append(spans, [2]int{match[0], match[1]})
+	}
+	if math := inlineMathSpans(line); len(math) != 0 {
+		for _, span := range math {
+			spans = append(spans, [2]int{span.start, span.end})
+		}
+		sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
+		merged := spans[:0]
+		for _, span := range spans {
+			last := len(merged) - 1
+			if last < 0 || merged[last][1] < span[0] {
+				merged = append(merged, span)
+			} else {
+				merged[last][1] = max(merged[last][1], span[1])
+			}
+		}
+		spans = merged
 	}
 	// 在未被保护的间隙里找 *斜体*
 	prev := 0
@@ -242,8 +273,7 @@ type hit struct {
 	term       string
 }
 
-// markChunk 给一块文本加标记，返回替换后文本与命中列表。
-func markChunk(chunk string, terms []string) (string, []hit) {
+func chunkHits(chunk string, terms []string) []hit {
 	sorted := append([]string(nil), terms...)
 	sort.SliceStable(sorted, func(a, b int) bool { return len(sorted[a]) > len(sorted[b]) })
 	var hits []hit
@@ -276,74 +306,92 @@ func markChunk(chunk string, terms []string) (string, []hit) {
 			hits = append(hits, hit{s, e, term})
 		}
 	}
-	out := chunk
-	sort.Slice(hits, func(a, b int) bool { return hits[a].start > hits[b].start })
-	for _, h := range hits {
-		out = out[:h.start] + "***" + h.term + "***" + out[h.end:]
-	}
 	sort.Slice(hits, func(a, b int) bool { return hits[a].start < hits[b].start })
-	return out, hits
+	return hits
 }
 
-// annotateText 对一段文本注词，返回新文本与本段命中的词（按首次位置排序）。
 func annotateText(text string, terms []string) (string, []string) {
-	first := map[string]int{}
+	seen := make(map[string]bool)
 	var order []string
-	var outLines []string
-	offset := 0
-	for _, line := range strings.Split(text, "\n") {
-		spans := protectedSpans(line)
-		var sb strings.Builder
-		pos := 0
-		local := 0
-		for _, sp := range spans {
-			if sp[0] > pos {
-				marked, hits := markChunk(line[pos:sp[0]], terms)
-				sb.WriteString(marked)
-				for _, h := range hits {
-					if _, ok := first[h.term]; !ok {
-						first[h.term] = offset + local + pos + h.start
-						order = append(order, h.term)
-					}
-				}
+	var result strings.Builder
+	writeChunk := func(chunk string) {
+		cursor := 0
+		for _, item := range chunkHits(chunk, terms) {
+			if seen[item.term] {
+				continue
 			}
-			sb.WriteString(line[sp[0]:sp[1]])
-			local += sp[0] - pos
-			local += sp[1] - sp[0]
-			pos = sp[1]
+			seen[item.term] = true
+			order = append(order, item.term)
+			result.WriteString(chunk[cursor:item.start])
+			result.WriteString("***" + item.term + "***")
+			cursor = item.end
+		}
+		result.WriteString(chunk[cursor:])
+	}
+	for index, line := range strings.Split(text, "\n") {
+		if index > 0 {
+			result.WriteByte('\n')
+		}
+		pos := 0
+		for _, span := range protectedSpans(line) {
+			if pos < span[0] {
+				writeChunk(line[pos:span[0]])
+			}
+			result.WriteString(line[span[0]:span[1]])
+			pos = span[1]
 		}
 		if pos < len(line) {
-			marked, hits := markChunk(line[pos:], terms)
-			sb.WriteString(marked)
-			for _, h := range hits {
-				if _, ok := first[h.term]; !ok {
-					first[h.term] = offset + local + h.start
-					order = append(order, h.term)
-				}
-			}
+			writeChunk(line[pos:])
 		}
-		outLines = append(outLines, sb.String())
-		offset += len(line) + 1
 	}
-	sort.SliceStable(order, func(a, b int) bool { return first[order[a]] < first[order[b]] })
-	return strings.Join(outLines, "\n"), order
+	return result.String(), order
 }
 
 type Annotation struct {
+	Manual      bool `json:",omitempty"`
 	Term        string
 	Explanation string
+	Extensions  []string `json:",omitempty"`
+}
+
+func (term Term) annotation() Annotation {
+	result := Annotation{Manual: term.Manual, Term: term.Term, Explanation: term.Explanation}
+	for _, item := range term.Extensions {
+		if text := strings.TrimSpace(item.Explanation); item.Selected && text != "" {
+			result.Extensions = append(result.Extensions, text)
+		}
+	}
+	return result
+}
+
+func (annotation Annotation) combined() string {
+	text := strings.TrimSpace(annotation.Explanation)
+	if text == "" {
+		return ""
+	}
+	for _, addition := range annotation.Extensions {
+		last, _ := utf8.DecodeLastRuneInString(text)
+		if !strings.ContainsRune("。！？!?…；;.", last) {
+			text += "。"
+		}
+		text += addition
+	}
+	return text
 }
 
 func collapseBlanks(lines []string) string {
 	var out []string
-	inFence := false
+	inFence, inMath := false, false
 	prevBlank := false
 	for _, line := range lines {
 		s := strings.TrimLeft(line, " \t")
-		if strings.HasPrefix(s, "```") || strings.HasPrefix(s, "~~~") {
+		if !inMath && (strings.HasPrefix(s, "```") || strings.HasPrefix(s, "~~~")) {
 			inFence = !inFence
 		}
-		if !inFence && strings.TrimSpace(line) == "" {
+		if !inFence && mathFence(line) {
+			inMath = !inMath
+		}
+		if !inFence && !inMath && strings.TrimSpace(line) == "" {
 			if prevBlank {
 				continue
 			}
@@ -390,10 +438,27 @@ func quoteLines(ordered []string, byTerm map[string]Annotation) []string {
 		if i > 0 {
 			lines = append(lines, ">")
 		}
-		expl := strings.Join(strings.Fields(byTerm[term].Explanation), " ")
+		expl := strings.Join(strings.Fields(byTerm[term].combined()), " ")
 		lines = append(lines, "> "+term+"："+expl)
 	}
 	return lines
+}
+
+func manualMarker(content string, item hit) string {
+	value := content[item.start:item.end]
+	marker := "***" + value + "***"
+	if value == item.term {
+		return marker
+	}
+	left, _ := utf8.DecodeLastRuneInString(content[:item.start])
+	right, _ := utf8.DecodeRuneInString(content[item.end:])
+	if unicode.IsLetter(left) || unicode.IsNumber(left) {
+		marker = " " + marker
+	}
+	if unicode.IsLetter(right) || unicode.IsNumber(right) {
+		marker += " "
+	}
+	return marker
 }
 
 // renderMarkdown 渲染注释；每次传原始正文，返回 (Markdown, 未命中的词)。
@@ -407,21 +472,58 @@ func renderMarkdown(body string, anns []Annotation, firstParaOnly bool) (string,
 			continue
 		}
 		seen[t] = true
-		clean = append(clean, Annotation{t, a.Explanation})
-		terms = append(terms, t)
+		a.Term = t
+		clean = append(clean, a)
+		if !a.Manual {
+			terms = append(terms, t)
+		}
 	}
 	byTerm := map[string]Annotation{}
 	for _, a := range clean {
 		byTerm[a.Term] = a
 	}
 	annotated := map[string]bool{}
+	var manual []string
+	for _, a := range clean {
+		if a.Manual {
+			manual = append(manual, a.Term)
+		}
+	}
+	locations := map[string]manualMatch{}
+	if len(manual) > 0 {
+		locations = bodyMatches(body, manual)
+	}
+	offset := 0
 	var out []string
 	for _, b := range splitBlocks(strings.Split(body, "\n")) {
 		out = append(out, b.lines...)
-		if b.kind != "para" && b.kind != "list" {
-			continue
+		content := strings.Join(b.lines, string(rune(10)))
+		startOffset := offset
+		offset += len(content) + 1
+		var local []hit
+		for word, place := range locations {
+			if place.Position >= startOffset && place.Position < offset {
+				local = append(local, hit{place.MarkStart - startOffset, place.MarkEnd - startOffset, word})
+			}
 		}
-		if len(terms) == 0 {
+		sort.Slice(local, func(left, right int) bool {
+			return locations[local[left].term].Position < locations[local[right].term].Position
+		})
+		markers := map[string]string{}
+		for index := len(local) - 1; index >= 0; index-- {
+			item := local[index]
+			if item.start < 0 || item.end > len(content) {
+				continue
+			}
+			if index+1 < len(local) && item.start == local[index+1].start {
+				markers[item.term] = markers[local[index+1].term]
+				continue
+			}
+			marker := manualMarker(content, item)
+			markers[item.term] = marker
+			content = content[:item.start] + marker + content[item.end:]
+		}
+		if len(local) == 0 && (b.kind != "para" && b.kind != "list" || len(terms) == 0) {
 			continue
 		}
 		var active []string
@@ -430,7 +532,24 @@ func renderMarkdown(body string, anns []Annotation, firstParaOnly bool) (string,
 				active = append(active, t)
 			}
 		}
-		newText, ordered := annotateText(strings.Join(b.lines, "\n"), active)
+		newText := content
+		var ordered []string
+		if b.kind == "para" || b.kind == "list" {
+			newText, ordered = annotateText(content, active)
+		}
+		for _, item := range local {
+			ordered = append(ordered, item.term)
+		}
+		if len(local) > 0 {
+			for _, name := range ordered {
+				if markers[name] == "" {
+					markers[name] = "***" + name + "***"
+				}
+			}
+			sort.SliceStable(ordered, func(left, right int) bool {
+				return strings.Index(newText, markers[ordered[left]]) < strings.Index(newText, markers[ordered[right]])
+			})
+		}
 		start := len(out) - len(b.lines)
 		out = append(out[:start], strings.Split(newText, "\n")...)
 		if len(ordered) > 0 {
@@ -443,9 +562,10 @@ func renderMarkdown(body string, anns []Annotation, firstParaOnly bool) (string,
 		}
 	}
 	var missing []string
-	for _, t := range terms {
-		if !annotated[t] {
-			missing = append(missing, t)
+	for _, annotation := range clean {
+		termName := annotation.Term
+		if !annotated[termName] {
+			missing = append(missing, termName)
 		}
 	}
 	return collapseBlanks(out), missing

@@ -18,8 +18,8 @@ func (s *slugStub) GetTOC(ns, repo string) ([]TOCNode, error)  { return nil, nil
 func (s *slugStub) PrependTOC(ns, repo string, id int64) error { return nil }
 
 func TestFindOrCreateDocAdoptsSlug(t *testing.T) {
-	stub := &slugStub{adopted: 291919586}
-	ref, err := findOrCreateDoc(stub, "lllhq", "pahott", "title", "body", "slugForTest")
+	stub := &slugStub{adopted: 12345}
+	ref, err := findOrCreateDoc(stub, "example", "notes", "title", "body", "slugForTest")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

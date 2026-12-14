@@ -327,7 +327,7 @@ html:has(.review-view) { scrollbar-width: none; }
     --pane-height-limit: calc(100% - var(--resize-rail-height));
     flex: 1;
     contain: size;
-    min-height: 220px;
+    min-height: max(330px, var(--notes-min, 0px));
     padding-bottom: 12px;
     grid-template-columns: minmax(0, var(--review-reader-share, 1.6fr)) calc(27px + 2 * var(--review-pane-gap)) minmax(0, var(--review-notes-share, 1fr));
     grid-template-rows: min(var(--review-window-height, calc(var(--pane-height-limit) - 2px)), var(--pane-height-limit), var(--review-fit-limit, 100dvh)) var(--resize-rail-height);
@@ -345,6 +345,8 @@ html:has(.review-view) { scrollbar-width: none; }
   }
   .review-view .reader-column { grid-column: 1; }
   .review-view .annotation-column { grid-column: 3; }
+  .annotation-column > .add-term-form { flex: none; margin: 10px 0 0; }
+  .annotation-column #term-jobs { max-height: 4em; overflow: auto; }
   .review-view .review-pane-head {
     flex: none;
     min-height: 44px;
@@ -397,7 +399,14 @@ html:has(.review-view) { scrollbar-width: none; }
     touch-action: none;
   }
   .review-scrollbar-reader { grid-column: 1; color: var(--red); }
-  .review-scrollbar-notes { grid-column: 3; color: var(--cyan); }
+  .review-scrollbar-notes {
+    grid-column: 3;
+    color: var(--cyan);
+    align-self: start;
+    min-height: 0;
+    margin-top: var(--notes-top, 0px);
+    height: var(--notes-height, 100%);
+  }
   .review-scrollbar:disabled { opacity: .28; cursor: default; }
   .review-scrollbar::-webkit-slider-thumb {
     appearance: none;
@@ -663,4 +672,90 @@ html[data-nav-loading] .site-header::before {
     width: 43px;
     height: 43px;
   }
+}
+
+
+.article .math-display { display: block; max-width: 100%; overflow-x: auto; }
+.term-card .extension-regenerate { margin-top: 8px; font-size: 11px; }
+.term-card .extension { border-left: 2px solid var(--line); padding-left: 13px; margin: 14px 0 0 5px; }
+.extension .term-head { margin-bottom: 6px; }
+.extension .term-head span { font-size: 13px; overflow-wrap: anywhere; }
+.extension .extension-delete { margin-left: auto; flex: none; color: var(--muted); font-size: 11px; }
+.extension .extension-warning { color: var(--red, #9a412b); font-size: 12px; }
+.term-card .extension textarea { min-height: 76px; }
+.term-card button[hidden], .term-card small[hidden] { display: none; }
+
+.review-view {
+  --reading-default: 17px;
+  --reading-size: var(--reading-default);
+  --reading-mono: 'Cascadia Mono', Consolas, ui-monospace, monospace;
+}
+@media (max-width: 650px) { .review-view { --reading-default: 16px; } }
+#reading-toggle {
+  margin-left: auto;
+  flex: 0 0 44px;
+  height: 42px;
+  font: bold 23px/1 Georgia, var(--serif);
+  letter-spacing: -.05em;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  color: var(--cyan);
+}
+#reading-toggle:hover, .review-title-row:has(#reading-settings:popover-open) #reading-toggle { background: var(--pear); }
+#reading-settings {
+  position: fixed;
+  inset: var(--reading-top, 12px) var(--reading-right, 12px) auto auto;
+  margin: 0;
+  padding: 16px 18px;
+  width: min(306px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  box-shadow: 3px 3px var(--ink);
+  font: 14px/1.5 var(--sans);
+}
+#reading-settings:popover-open { animation: reading-open .14s ease-out; }
+@keyframes reading-open { from { opacity: 0; transform: translateY(5px); } }
+@media (prefers-reduced-motion: reduce) { #reading-settings:popover-open { animation: none; } }
+@media (max-width: 820px) {
+  #reading-settings { inset: auto 0 0; margin-inline: auto; width: min(100%, 420px); padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
+  #reading-settings::backdrop { background: #282e2a26; }
+}
+#reading-settings .reading-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#reading-label { font-size: 17px; }
+#reading-settings .reading-size-row { border-block: 1px solid var(--line); margin: 12px 0; padding: 12px 0; }
+.reading-size-row label { margin-right: auto; }
+.reading-size-row button, .reading-fonts button, #reading-size {
+  border: 1px solid var(--line); border-radius: 0; background: transparent; color: var(--ink); min-height: 40px; font-size: 16px;
+}
+.reading-size-row button { width: 44px; font-weight: 700; }
+#reading-size { appearance: textfield; width: 60px; padding: 0; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+#reading-size::-webkit-inner-spin-button, #reading-size::-webkit-outer-spin-button { appearance: none; }
+#reading-settings fieldset, #reading-settings legend { border: 0; margin: 0; padding: 0; min-width: 0; }
+.reading-fonts { display: grid; grid-template-columns: repeat(3,1fr); gap: 7px; margin-top: 8px; }
+#reading-settings button:not(.text-button,[aria-pressed=true]):enabled:hover { background: var(--pear); }
+#reading-settings .reading-fonts [aria-pressed=true] { background: var(--cyan); color: var(--paper); border-color: var(--cyan); }
+.reading-link { display: flex; align-items: center; gap: 9px; border-top: 1px solid var(--line); margin-top: 14px; padding-top: 13px; cursor: pointer; }
+#reading-notes { accent-color: var(--cyan); width: 17px; height: 17px; margin: 0; }
+[data-face=song] { --reading-font: var(--serif); }
+[data-face=hei] { --reading-font: var(--sans); }
+[data-face=kai] { --reading-font: KaiTi, STKaiti, 'Kaiti SC', '楷体', var(--serif); }
+[data-face=fang] { --reading-font: FangSong, STFangsong, '仿宋', var(--serif); }
+[data-face=mono] { --reading-font: var(--reading-mono); }
+[data-face=system] { --reading-font: system-ui, sans-serif; }
+.reading-fonts button, .review-view .reader-content .article { font-family: var(--reading-font, var(--serif)); }
+.review-view .reader-content .article { font-size: var(--reading-size); }
+.reader-content .article :is(h1,h2) { font: bold 1.47em/1.4 var(--reading-font, var(--serif)); }
+.reader-content .article h3 { font: bold 1.24em/1.45 var(--reading-font, var(--serif)); }
+.reader-content .article :is(h4,h5,h6) { font: bold 1.08em/1.5 var(--reading-font, var(--serif)); }
+.reader-content .article code { font: .9em/1.6 var(--reading-mono); }
+.reader-content .article pre { font: max(12px, .71em)/1.8 var(--reading-mono); }
+.reader-content .article pre code { font: inherit; }
+.reader-content .article table { font-size: max(12px, .71em); font-family: inherit; }
+.review-layout.reading-linked .term-card :is(textarea,.term-head label,.term-head label span) {
+  font-family: var(--reading-font); font-size: var(--reading-size); overflow-wrap: anywhere;
 }

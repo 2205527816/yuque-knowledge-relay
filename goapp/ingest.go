@@ -30,12 +30,13 @@ var htmlConverter = htmltomarkdown.NewConverter("", true, nil)
 
 // ParsedDoc 是 parse_simpread 的统一输出。
 type ParsedDoc struct {
-	Title       string
-	SourceURL   string
-	Author      string
-	PublishedAt string
-	BodyMD      string
-	ContentHash string
+	Title        string
+	SourceURL    string
+	Author       string
+	PublishedAt  string
+	BodyMD       string
+	ContentHash  string
+	FormulaState string
 }
 
 // normalizeSpace 对应 Python 的 re.sub(r"\s+", " ", s).strip()，
@@ -172,14 +173,20 @@ func parseSimpread(text, filename string) ParsedDoc {
 	front, body := splitFrontMatter(text)
 
 	htmlTitle := ""
+	var formulas *strings.Replacer
+	var missingFormulaSource bool
 	if reHTMLStart.MatchString(body) {
 		if m := reTitleTag.FindStringSubmatch(body); m != nil {
 			htmlTitle = strings.TrimSpace(normalizeSpace(m[1]))
 		}
 		body = reHeadBlock.ReplaceAllString(body, " ")
 		body = reTitleTag.ReplaceAllString(body, " ")
-		if md, err := htmlConverter.ConvertString(body); err == nil {
-			body = reflowParagraphs(md)
+		protected, restore, unresolved := protectHTMLMath(body)
+		missingFormulaSource = unresolved
+		if md, err := htmlConverter.ConvertString(protected); err == nil {
+			body, formulas = reflowParagraphs(md), restore
+		} else if restore != nil {
+			missingFormulaSource = true
 		}
 	}
 
@@ -208,14 +215,24 @@ func parseSimpread(text, filename string) ParsedDoc {
 	author := firstString(front, "author", "byline", "creator")
 	published := firstString(front, "date", "published", "published_at", "created_at")
 
+	if formulas != nil {
+		body = formulas.Replace(body)
+	}
 	body = strings.TrimSpace(stripLeadingH1(body, title))
+	formulaState := ""
+	if missingFormulaSource {
+		formulaState = formulaSourceMissing
+	} else if len(findFormulaRepairs(body)) != 0 {
+		formulaState = formulaRepairNeeded
+	}
 	return ParsedDoc{
-		Title:       title,
-		SourceURL:   srcURL,
-		Author:      author,
-		PublishedAt: published,
-		BodyMD:      body,
-		ContentHash: contentHash(body),
+		Title:        title,
+		SourceURL:    srcURL,
+		Author:       author,
+		PublishedAt:  published,
+		BodyMD:       body,
+		ContentHash:  contentHash(body),
+		FormulaState: formulaState,
 	}
 }
 
@@ -238,7 +255,7 @@ var reBlockStart = regexp.MustCompile(`^(#{1,6}\s|[-+*]\s|\d+[.)]\s|>|<|\||` + "
 func reflowParagraphs(md string) string {
 	lines := strings.Split(md, "\n")
 	var out []string
-	inFence := false
+	inFence, inMath := false, false
 	var para []string
 	flush := func() {
 		if len(para) > 0 {
@@ -248,6 +265,16 @@ func reflowParagraphs(md string) string {
 	}
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
+		if !inFence && mathFence(line) {
+			flush()
+			out = append(out, line)
+			inMath = !inMath
+			continue
+		}
+		if inMath {
+			out = append(out, line)
+			continue
+		}
 		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
 			flush()
 			out = append(out, line)

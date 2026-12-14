@@ -2,15 +2,17 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"log"
 	"sync"
 )
 
 type writeJob struct {
-	docID int64
-	anns  []Annotation
-	force bool
+	target *confirmedWrite
+	docID  int64
+	anns   []Annotation
+	force  bool
 }
 
 var (
@@ -30,7 +32,9 @@ CREATE TABLE IF NOT EXISTS pending_writes (
 
 const maxWriteAttempts = 3
 
-func persistWrite(db *sql.DB, docID int64, force bool) error {
+func persistWrite(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, docID int64, force bool) error {
 	f := 0
 	if force {
 		f = 1
@@ -53,7 +57,7 @@ func bumpWriteAttempt(db *sql.DB, docID int64) {
 
 // loadPendingWrites 启动时把未完成作业重新排入内存队列。
 func loadPendingWrites(db *sql.DB) []writeJob {
-	rows, err := db.Query("SELECT document_id, force FROM pending_writes ORDER BY created_at, document_id")
+	rows, err := db.Query("SELECT document_id, force, annotations, confirmed_target FROM pending_writes ORDER BY created_at, document_id")
 	if err != nil {
 		return nil
 	}
@@ -62,10 +66,20 @@ func loadPendingWrites(db *sql.DB) []writeJob {
 	for rows.Next() {
 		var id int64
 		var force int
-		if rows.Scan(&id, &force) != nil {
+		var data, target sql.NullString
+		if rows.Scan(&id, &force, &data, &target) != nil {
 			continue
 		}
-		jobs = append(jobs, writeJob{docID: id, force: force == 1})
+		job := writeJob{docID: id, force: force == 1}
+		if data.Valid && json.Unmarshal([]byte(data.String), &job.anns) != nil {
+			log.Printf("确认版本损坏，暂停写回 doc=%d", id)
+			continue
+		}
+		if !target.Valid || !data.Valid || json.Unmarshal([]byte(target.String), &job.target) != nil || job.target == nil || job.target.Target == "" || job.target.Draft == "" {
+			log.Printf("写回目标缺失或损坏，暂停任务 doc=%d", id)
+			continue
+		}
+		jobs = append(jobs, job)
 	}
 	return jobs
 }
@@ -89,32 +103,68 @@ func startWriteWorker(db *sql.DB, c Config) {
 		go func() {
 			defer writeWorker.Done()
 			for job := range writeCh {
-				warnings, err := writeBack(db, c, job.docID, job.anns, job.force)
-				if err != nil {
-					log.Printf("后台写回失败 doc=%d: %v", job.docID, err)
-					markFailed(db, job.docID, err)
-					// 冲突需要人工决定，不再占用队列、也不自动重试
-					var conflict *YuqueConflict
-					if errors.As(err, &conflict) {
-						clearPersistedWrite(db, job.docID)
-						continue
-					}
-					bumpWriteAttempt(db, job.docID)
-					continue
-				}
-				clearPersistedWrite(db, job.docID)
-				log.Printf("后台写回完成 doc=%d warnings=%v", job.docID, warnings)
+				processWriteJob(db, c, job)
 			}
 		}()
 		for _, job := range loadPendingWrites(db) {
-			if anns, err := selectedTerms(db, job.docID); err == nil {
-				job.anns = anns
-			}
 			if enqueueWrite(job) {
 				log.Printf("恢复未完成的写回作业 doc=%d", job.docID)
 			}
 		}
 	})
+}
+
+// Serialize classification and writes for one article. Other articles can proceed.
+var yuqueDocumentActions sync.Map
+
+func lockYuqueDocument(id int64, wait bool) func() {
+	done := make(chan struct{})
+	for {
+		active, busy := yuqueDocumentActions.LoadOrStore(id, done)
+		if !busy {
+			return func() {
+				yuqueDocumentActions.Delete(id)
+				close(done)
+			}
+		}
+		if !wait {
+			return nil
+		}
+		<-active.(chan struct{})
+	}
+}
+
+func writePending(db queryRower, id int64) (bool, error) {
+	var pending bool
+	err := db.QueryRow("SELECT EXISTS (SELECT 1 FROM pending_writes WHERE document_id=?)", id).Scan(&pending)
+	return pending, err
+}
+
+func processWriteJob(db *sql.DB, c Config, job writeJob) {
+	unlock := lockYuqueDocument(job.docID, true)
+	defer unlock()
+	warnings, err := writeConfirmed(db, c, job)
+	if err != nil {
+		log.Printf("后台写回失败 doc=%d: %v", job.docID, err)
+		if job.target != nil {
+			if _, readErr := getDocumentForOwner(db, job.docID, job.target.Owner); readErr != nil {
+				if errors.Is(readErr, sql.ErrNoRows) {
+					clearPersistedWrite(db, job.docID)
+				}
+				return
+			}
+		}
+		markFailed(db, job.docID, err)
+		// 冲突需要人工决定，不再占用队列、也不自动重试
+		var conflict *YuqueConflict
+		if errors.As(err, &conflict) {
+			clearPersistedWrite(db, job.docID)
+			return
+		}
+		bumpWriteAttempt(db, job.docID)
+		return
+	}
+	log.Printf("后台写回完成 doc=%d warnings=%v", job.docID, warnings)
 }
 
 // resetWriteWorker 仅供测试：让每个用例拥有自己的队列和 DB。

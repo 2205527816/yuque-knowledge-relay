@@ -26,11 +26,11 @@ var approvedSealIDs = map[string]int{
 }
 
 var libraryDescriptions = map[string]string{
-	"文史": "文学、历史与思想研究", "策论": "制度、政策与治理分析", "四方": "旅行、地理与城市观察",
-	"时评": "公共事件与社会评论", "浪潮": "技术趋势与产业变迁", "娱乐": "游戏、影视与娱乐作品",
-	"冗谈": "生活见闻与个人杂感", "奇偶": "存在、情感与价值思考", "数理": "数学、科学与可检验机制",
-	"编程": "软件构建、调试与维护", "技法": "可操作的方法与实践", "人物": "人物经历、性格与选择",
-	"研学": "学习、研究与求职成长", "功利": "利益、权力与关系博弈", "经营": "生意、赚钱与经营策略",
+	"文史": "六分吏最，文心雕龙", "策论": "经世济民，横策纵论", "四方": "天地四方，遍极迹涯",
+	"时评": "户知情舆，江河滚滚", "浪潮": "物是人非，欲语泪流", "娱乐": "礼随心欲，尽兴于兹",
+	"冗谈": "闲情雅致，无用之用", "奇偶": "天人合一，阴阳所交", "数理": "算穷精妙，见微知著",
+	"编程": "营造法度，实践样式", "技法": "法效优良，轻知简技", "人物": "以人为鉴，得失愈彰",
+	"研学": "一情一景，时下所得", "功利": "功尚实用，困顿遥遥", "经营": "熙熙攘攘，蝇营狗苟",
 }
 
 func approvedSeal(name string) template.HTML {
@@ -58,6 +58,11 @@ var queueStatuses = []statusOption{
 
 const remoteConflictBody = "远端正文已被修改，确认后可强制覆盖"
 const remoteConflictLake = "远端文档已转为 lake 格式，确认后可强制覆盖"
+const remoteConflictUnverified = "无法核对目标库正文基线，请查看语雀正文后确认是否覆盖"
+
+func isWriteConflict(message string) bool {
+	return message == remoteConflictBody || message == remoteConflictLake || message == remoteConflictUnverified
+}
 
 func rowStatus(d Document) string {
 	switch d.Status {

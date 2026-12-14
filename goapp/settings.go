@@ -228,6 +228,66 @@ func runtimeViewFromConfig(c Config) runtimeView {
 	}
 }
 
+func runtimeViewFromForm(form func(string) string, current runtimeView) runtimeView {
+	view := current
+	view.Provider = strings.TrimSpace(form("provider"))
+	view.BaseURL = strings.TrimSpace(form("base_url"))
+	view.ClassifyModel = strings.TrimSpace(form("classify_model"))
+	view.ExplainModel = strings.TrimSpace(form("explain_model"))
+	view.APIKeyConfigured = strings.TrimSpace(form("api_key")) != "" || current.APIKeyConfigured
+	view.TermsSystem = form("terms_system")
+	view.TermsUser = form("terms_user")
+	view.ExplainSystem = form("explain_system")
+	view.ExplainUser = form("explain_user")
+	return view
+}
+
+func safeModelTestError(err error, apiKey string) string {
+	if err == nil {
+		return ""
+	}
+	message := err.Error()
+	if apiKey != "" {
+		message = strings.ReplaceAll(message, apiKey, "[已隐藏]")
+	}
+	if len([]rune(message)) > 300 {
+		message = string([]rune(message)[:300]) + "…"
+	}
+	return message
+}
+
+func testRuntimeModels(baseURL, apiKey, classifyModel, explainModel string) error {
+	baseURL = strings.TrimSpace(baseURL)
+	classifyModel = strings.TrimSpace(classifyModel)
+	explainModel = strings.TrimSpace(explainModel)
+	if baseURL == "" {
+		return errors.New("请先填写 Base URL")
+	}
+	if classifyModel == "" {
+		return errors.New("请先填写分类模型")
+	}
+	if explainModel == "" {
+		return errors.New("请先填写抽词与释义模型")
+	}
+	checks := []struct {
+		label string
+		model string
+	}{
+		{"分类模型", classifyModel},
+		{"抽词与释义模型", explainModel},
+	}
+	var failures []string
+	for _, check := range checks {
+		if err := newLLM(baseURL, apiKey, check.model).TestConnection(check.model); err != nil {
+			failures = append(failures, fmt.Sprintf("%s：%s", check.label, safeModelTestError(err, apiKey)))
+		}
+	}
+	if len(failures) > 0 {
+		return errors.New(strings.Join(failures, "；"))
+	}
+	return nil
+}
+
 func saveRuntimeSettings(db *sql.DB, form func(string) string, c *Config) error {
 	provider := strings.TrimSpace(form("provider"))
 	baseURL := strings.TrimSpace(form("base_url"))
@@ -303,6 +363,27 @@ func adminSettingsSaveHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		redirect(w, r, "/admin/settings", "运行时配置已保存", "")
+	}
+}
+
+func adminSettingsTestHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(r, w) {
+			return
+		}
+		current := runtimeViewFromConfig(cfg)
+		view := runtimeViewFromForm(r.FormValue, current)
+		apiKey := strings.TrimSpace(r.FormValue("api_key"))
+		if apiKey == "" {
+			apiKey = cfg.LLM.APIKey
+		}
+		message := "分类模型和抽词与释义模型连接测试通过，配置尚未保存"
+		data := pageData{Title: "模型与提示词 · 知识库中转站", Runtime: view, Msg: message}
+		if err := testRuntimeModels(view.BaseURL, apiKey, view.ClassifyModel, view.ExplainModel); err != nil {
+			data.Msg = ""
+			data.Error = "连接测试失败：" + err.Error() + "。配置尚未保存"
+		}
+		renderRequest(w, r, "admin_settings", data)
 	}
 }
 

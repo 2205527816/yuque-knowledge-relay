@@ -20,7 +20,7 @@ sudo chown -R relay:relay /opt/knowledge-relay
 
 ```bash
 cd /opt/knowledge-relay
-sudo -u relay git clone https://github.com/<你的账号>/yuque-knowledge-relay.git src
+sudo -u relay git clone https://github.com/2205527816/yuque-knowledge-relay.git src
 cd src/goapp
 CGO_ENABLED=0 go build -trimpath -o /opt/knowledge-relay/knowledge-relay .
 ```
@@ -39,7 +39,6 @@ scp knowledge-relay user@服务器:/opt/knowledge-relay/
 sudo -u relay cp /opt/knowledge-relay/src/config.example.yaml /opt/knowledge-relay/config.yaml
 sudo -u relay cp -r /opt/knowledge-relay/src/profiles/. /opt/knowledge-relay/profiles/
 sudo -u relay cp -r /opt/knowledge-relay/src/app /opt/knowledge-relay/app     # 静态资源
-sudo -u relay cp -r /opt/knowledge-relay/src/goapp/templates /opt/knowledge-relay/goapp-templates
 ```
 
 > 模板按相对路径读取，服务的工作目录必须是**含 `templates/` 的目录**。下面 systemd 示例把工作目录设为 `src/goapp`，直接用仓库里的模板，省去复制。
@@ -55,7 +54,7 @@ sudo chmod 600 /opt/knowledge-relay/.env
 sudo chown relay:relay /opt/knowledge-relay/.env
 ```
 
-`.env` 里的值会覆盖 `config.yaml` 中的同名字段，这样配置文件可以放心放进仓库或备份。
+先填写真实语雀库位置，再启动服务。库表为空时才会从配置导入库位置，重启不会覆盖已有记录。首次启动前须同时设置第 5 节的管理员名和密码。运行中的环境变量优先于 `.env`，本地配置、数据库和密钥均需私下保管。
 
 ## 4. systemd 服务
 
@@ -134,12 +133,14 @@ server {
 
 ```text
 KB_ADMIN_USERNAME=admin
-KB_ADMIN_PASSWORD=change-me
-KB_CONFIG_ENCRYPTION_KEY=generate-a-stable-key
+KB_ADMIN_PASSWORD=替换为独立强密码
+KB_CONFIG_ENCRYPTION_KEY=替换为32字节随机值的Base64编码
 KB_COOKIE_SECURE=true
 ```
 
-可选的 `KB_BASIC_AUTH_USERNAME`、`KB_BASIC_AUTH_PASSWORD` 用于把浏览器弹窗凭据与数据库管理员密码分离。`KB_LEGACY_INGEST_KEY` 和 `KB_LEGACY_INGEST_USER` 只用于迁移旧 SimpRead 脚本。
+使用 `openssl rand -base64 32` 在本机生成加密密钥。安全保存，替换或遗失后已保存的密文可能无法读取。
+
+可选的 `KB_BASIC_AUTH_USERNAME`、`KB_BASIC_AUTH_PASSWORD` 用于把浏览器弹窗凭据与数据库管理员密码分离。`KB_LEGACY_INGEST_KEY` 和 `KB_LEGACY_INGEST_USER` 只用于迁移旧 SimpRead 脚本。两者需成对配置，未指定归属用户的旧密钥会被拒绝。
 
 ### 5.3 HTTPS
 
@@ -178,24 +179,28 @@ sqlite3 /opt/knowledge-relay/data/kb.db ".backup /backup/kb-$(date +%F).db"
 
 ## 8. 升级
 
+先读[版本差异](../CHANGELOG.md)。等待导入、倍增和写回任务完成。备份数据库、程序、配置、已编辑档案及静态目录，并在独立目录保留原版模板。使用 SQLite 的备份接口生成可丢弃副本，`-check` 会直接迁移指定文件。
+
 ```bash
 cd /opt/knowledge-relay/src
-sudo -u relay git pull
+sudo -u relay git pull --ff-only
 cd goapp
 sudo -u relay bash -c 'CGO_ENABLED=0 go build -trimpath -o /opt/knowledge-relay/knowledge-relay.new .'
-sudo systemctl stop knowledge-relay
-sudo mv /opt/knowledge-relay/knowledge-relay.new /opt/knowledge-relay/knowledge-relay
-sudo systemctl start knowledge-relay
+sudo -u relay sqlite3 /opt/knowledge-relay/data/kb.db ".backup /opt/knowledge-relay/data/upgrade-check.db"
+sudo -u relay /opt/knowledge-relay/knowledge-relay.new -root /opt/knowledge-relay -check /opt/knowledge-relay/data/upgrade-check.db
 ```
 
-升级前建议先跑一次迁移检查：
+检查 `quick_check=ok` 和文章计数。对比并合并自定义分类档案，再安排切换。任一步骤报错应停止并核对。
 
 ```bash
-sudo -u relay /opt/knowledge-relay/knowledge-relay \
-  -root /opt/knowledge-relay -check /opt/knowledge-relay/data/kb.db
+sudo systemctl stop knowledge-relay
+sudo -u relay cp -r /opt/knowledge-relay/src/app/static/. /opt/knowledge-relay/app/static/
+sudo mv /opt/knowledge-relay/knowledge-relay.new /opt/knowledge-relay/knowledge-relay
+sudo systemctl start knowledge-relay
+curl -fsS http://127.0.0.1:8010/healthz
 ```
 
-程序启动时会自动补齐新增的列，一般不需要手动改表。服务重启后会恢复未完成的写回作业。
+同步刷新审核页，核对登录、分类、草稿、预览与写回状态。只有确认信息完整的写回任务才会自动恢复。失败时成套恢复上个版本与对应备份，保护升级期间新增的数据。
 
 ## 9. 排错
 

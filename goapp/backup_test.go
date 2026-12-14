@@ -59,9 +59,10 @@ func TestBackupDryRunWritesFileAndRow(t *testing.T) {
 
 func TestWriteBackHonorsBackupOrder(t *testing.T) {
 	db := testDB(t)
-	id := seedDoc(t, db, "机器学习很重要。")
-	db.Exec("UPDATE documents SET yuque_doc_id=100 WHERE id=?", id)
-	stub := &pipeStub{remote: RemoteDoc{ID: 100, Format: "markdown", Body: nil}}
+	body := "机器学习很重要。"
+	id := seedDoc(t, db, body)
+	db.Exec("UPDATE documents SET yuque_doc_id=100, yuque_library_id=1 WHERE id=?", id)
+	stub := &pipeStub{remote: RemoteDoc{ID: 100, Format: "markdown", Body: &body}}
 	withStub(t, stub)
 	dir := t.TempDir()
 	if _, err := writeBack(db, backupCfg(dir), id, []Annotation{{Term: "机器学习", Explanation: "释义"}}, false); err != nil {

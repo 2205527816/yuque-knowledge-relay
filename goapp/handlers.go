@@ -10,16 +10,21 @@ import (
 )
 
 type viewTerm struct {
-	ID          int64
-	Term        string
-	Type        string
-	Explanation string
-	Selected    bool
-	Manual      bool
-	HasWiki     bool
-	HasGoogle   bool
-	HasCache    bool
-	Fallback    bool
+	ExtensionData      string
+	DocumentID         int64
+	Revision           int64
+	ID                 int64
+	Term               string
+	Type               string
+	Explanation        string
+	Selected           bool
+	Manual             bool
+	Origin, OriginName string
+	Edited             bool
+	HasWiki            bool
+	HasGoogle          bool
+	HasCache           bool
+	Fallback           bool
 }
 
 type docProgress struct {
@@ -40,10 +45,17 @@ type iconGroup struct {
 }
 
 func toViewTerm(t Term) viewTerm {
-	v := viewTerm{ID: t.ID, Term: t.Term, Type: t.Type, Explanation: t.Explanation, Selected: t.Selected, Manual: t.Manual}
+	v := viewTerm{DocumentID: t.DocumentID, ID: t.ID, Revision: t.Revision, Term: t.Term, Type: t.Type, Explanation: t.Explanation, Selected: t.Selected, Manual: t.Manual}
+	if len(t.Extensions) > 0 {
+		data, _ := json.Marshal(t.Extensions)
+		v.ExtensionData = string(data)
+	}
 	if t.SourcesJSON != "" {
 		var sources map[string]any
 		if json.Unmarshal([]byte(t.SourcesJSON), &sources) == nil {
+			v.Origin, _ = sources["origin"].(string)
+			v.OriginName = originLabel(v.Origin)
+			v.Edited = t.Edited
 			if v0, ok := sources["wiki"]; ok && v0 != nil {
 				v.HasWiki = true
 			}
@@ -67,7 +79,7 @@ func docQueuePosition(db *sql.DB, docID, owner int64) docProgress {
 	rows, err := db.Query(`SELECT d.id, d.status, d.library_id,
 		(SELECT COUNT(*) FROM terms t WHERE t.document_id=d.id),
 		(SELECT COUNT(*) FROM terms t WHERE t.document_id=d.id AND TRIM(COALESCE(t.explanation,'')) <> '')
-		FROM documents d WHERE d.owner_id=? AND d.retention_status='active' ORDER BY d.id`, owner)
+		FROM documents d`+supplementJoin+` WHERE d.owner_id=? AND d.retention_status='active'`+reviewQueueOrder, owner)
 	if err != nil {
 		return docProgress{}
 	}
@@ -121,14 +133,16 @@ func docHandler(db *sql.DB) http.HandlerFunc {
 		}
 		libs, _ := listLibraries(db)
 		doc.Badge = rowStatus(doc)
+		_, queue := reviewQueue(r)
 		data := pageData{
+			QueueURL:  queue,
 			Title:     doc.Title,
 			Msg:       r.URL.Query().Get("msg"),
 			Error:     r.URL.Query().Get("error"),
 			Doc:       doc,
 			Libraries: libs,
 			HashShort: shortHash(doc.ContentHash),
-			Conflict:  strings.Contains(r.URL.Query().Get("error"), "冲突"),
+			Conflict:  isWriteConflict(doc.Error.String) || strings.Contains(r.URL.Query().Get("error"), "冲突"),
 		}
 		if doc.LibraryID.Valid {
 			if lib, err := getLibrary(db, doc.LibraryID.Int64); err == nil {
@@ -136,13 +150,23 @@ func docHandler(db *sql.DB) http.HandlerFunc {
 				data.LibraryName = lib.Name
 			}
 		}
+		if doc.YuqueDocID.Valid && doc.YuqueLibraryID.Valid {
+			if lib, err := getLibrary(db, doc.YuqueLibraryID.Int64); err == nil && lib.Namespace != "" && lib.Slug != "" {
+				data.YuqueLibrary = &lib
+			}
+		}
+		if doc.FormulaState != "" {
+			renderRequest(w, r, "doc", data)
+			return
+		}
 		terms, _ := listTerms(db, id)
+		orderManualRows(doc.RawMD, terms)
 		var anns []Annotation
 		for _, t := range terms {
 			vt := toViewTerm(t)
 			data.Terms = append(data.Terms, vt)
 			if t.Selected && strings.TrimSpace(t.Explanation) != "" {
-				anns = append(anns, Annotation{Term: t.Term, Explanation: t.Explanation})
+				anns = append(anns, t.annotation())
 			}
 		}
 		if len(anns) > 0 {

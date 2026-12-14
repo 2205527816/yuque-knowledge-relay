@@ -3,7 +3,6 @@ package main
 import (
 	"database/sql"
 	"net/http"
-	"strconv"
 )
 
 func requireOwnedDocument(db *sql.DB, r *http.Request, w http.ResponseWriter, id int64) (Document, bool) {
@@ -38,14 +37,22 @@ func pendingWriteCountForOwner(db *sql.DB, owner int64) int {
 	return count
 }
 
-func nextDocURLForOwner(db *sql.DB, current, owner int64) (string, bool) {
+// nextReviewURL uses the same filtering and ordering as the article list,
+// across pages. Pending supplements stay visible in the list but are skipped here.
+func nextReviewURL(db queryRower, r *http.Request, current int64) (string, error) {
+	filter, queue := reviewQueue(r)
+	where, args := buildWhere(filter)
+	args = append(args, current, current)
 	var id int64
-	err := db.QueryRow(`SELECT id FROM documents WHERE id<? AND owner_id=? AND retention_status='active'
-		AND status IN ('terms_ready','pending_class','failed')
-		AND (status='failed' OR NOT EXISTS (SELECT 1 FROM pending_writes pw WHERE pw.document_id=documents.id))
-		ORDER BY id DESC LIMIT 1`, current, owner).Scan(&id)
+	err := db.QueryRow("SELECT d.id FROM documents d"+supplementJoin+where+`
+		AND d.retention_status='active' AND d.status IN ('terms_ready','pending_class','failed')
+		AND (d.status='failed' OR NOT EXISTS (SELECT 1 FROM pending_writes pw WHERE pw.document_id=d.id))
+		AND COALESCE(s.status,'')<>'queued'
+		AND (COALESCE(s.tail_position,0), -d.id) >
+		    (COALESCE((SELECT tail_position FROM term_supplements WHERE document_id=?),0), -?)`+
+		reviewQueueOrder+" LIMIT 1", args...).Scan(&id)
 	if err != nil {
-		return "/?done=1", false
+		return "", err
 	}
-	return "/docs/" + strconv.FormatInt(id, 10), true
+	return reviewDocURL(id, queue, ""), nil
 }

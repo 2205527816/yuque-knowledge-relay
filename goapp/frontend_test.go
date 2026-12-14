@@ -23,15 +23,19 @@ func TestProductionInterfaceRoutes(t *testing.T) {
 			"href=\"/docs/42\"", "seals.svg#seal-12", "name=\"status\"",
 		}},
 		{"doc", pageData{Doc: doc, Conflict: true}, []string{
-			"id=\"review-reader-scroll\"", "id=\"review-notes-scroll\"", "aria-controls=\"review-reader-scroll review-notes-scroll\"",
+			"reading-settings", "reading-size", "reading-notes", "id=\"review-reader-scroll\"", "id=\"review-notes-scroll\"", "aria-controls=\"review-reader-scroll review-notes-scroll\"",
 			"formaction=\"/docs/42/save\"", "action=\"/docs/42/terms/add\"", "name=\"force\" value=\"1\"",
-			"action=\"/docs/42/write\"", "action=\"/docs/42/library\"",
+			"formaction=\"/docs/42/write\"", "name=\"write_intent\" value=\"confirm\"", "id=\"terms-form\" method=\"post\" action=\"/docs/42/save\"", "formaction=\"/docs/42/library\"",
+			"name=\"library_id\" form=\"terms-form\"",
 		}},
 		{"libraries", pageData{Libraries: []Library{{ID: 13, Name: "研学"}}}, []string{
 			"href=\"/libraries/13/profile\"", "seals.svg#seal-12",
 		}},
 		{"profile", pageData{Library: &Library{ID: 13, Name: "研学"}}, []string{
 			"action=\"/libraries/13/profile\"", "action=\"/libraries/13\"", "name=\"multiplier\"", "name=\"content\"",
+		}},
+		{"admin_settings", pageData{Runtime: runtimeView{Provider: "provider", BaseURL: "https://example.test/v1", ClassifyModel: "classify", ExplainModel: "explain", APIKeyConfigured: true}, CSRFToken: "csrf"}, []string{
+			"formaction=\"/admin/settings/test\"", "name=\"_csrf\"", "name=\"classify_model\"", "name=\"explain_model\"", "type=\"password\"",
 		}},
 	}
 	for _, tc := range cases {
@@ -83,7 +87,6 @@ func TestSourceCiteIdempotentShape(t *testing.T) {
 	}
 }
 
-// 建档就带出处（不只写回）
 func TestCreateDocIncludesCitation(t *testing.T) {
 	db := testDB(t)
 	db.Exec("INSERT INTO documents (title, source_url, raw_md, content_hash, units, status, library_id) VALUES ('标题','https://ex.com/a','# 标题\n\n正文。\n','hash-cite-0123456789',10,'terms_ready',1)")
@@ -92,7 +95,7 @@ func TestCreateDocIncludesCitation(t *testing.T) {
 	stub := &pipeStub{remote: RemoteDoc{ID: 7, Format: "markdown"}}
 	stub.createdBody = ""
 	withStub(t, stub)
-	if _, err := createDoc(db, testConfig(), id); err != nil {
+	if _, err := writeBack(db, testConfig(), id, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(stub.createdBody, "本文由") {

@@ -37,6 +37,10 @@
         <input id="api-key" name="api_key" type="password" autocomplete="new-password" placeholder="{{if .Runtime.APIKeyConfigured}}已配置，留空保持原值{{else}}未配置{{end}}">
         <p class="admin-help">保存后只显示配置状态，密钥以加密形式保存。</p>
       </div>
+      <div class="admin-test-actions">
+        <button class="admin-button admin-button-quiet" type="submit" formaction="/admin/settings/test">测试连接</button>
+        <p>向两个模型各发送一条最小测试请求，不会保存当前配置。</p>
+      </div>
     </section>
 
     <section class="admin-card">

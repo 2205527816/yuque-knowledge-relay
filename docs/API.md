@@ -7,7 +7,7 @@
 - 未建立有效 session 时，页面请求返回 `401` 和 `WWW-Authenticate: Basic`，由浏览器显示原生登录弹窗。
 - Basic 凭据校验成功后，应用建立 HttpOnly session 和 CSRF token。
 - 所有表单写操作需要 `_csrf`。普通用户访问 `/admin/settings` 和 `/admin/users` 返回拒绝。
-- 文章、批次、词条、释义缓存和进度查询按当前账户 owner 过滤。
+- 文章、批次、词条、草稿和进度查询按当前账户 owner 过滤。
 - `/account` 可创建和撤销当前账户的 SimpRead Webhook token。
 
 ## 约定
@@ -102,68 +102,42 @@
 
 管理员模型配置页。可配置 Provider、Base URL、分类模型、释义模型、API Key 和业务提示词。API Key 在保存时加密。
 
+### `POST /admin/settings/test`
+
+管理员可用当前表单测试分类与释义模型。需要 CSRF 校验，不保存配置。测试可能产生模型调用费用。
+
 ### `GET /admin/users`
 
 管理员用户管理页。可创建普通用户、停用或启用账户、重置普通用户密码。
 
 ## 审核与写回
 
-### `POST /docs/{id}/save`
+这些审核路由供同版本页面调用。更新后须重新加载页面。除预览外，编辑操作先核对文章所属账号并处理草稿，保留原有 CSRF 要求。
 
-保存勾选状态与释义，不写回语雀。
-
-表单字段：
-
-- `term_ids`（可多个）：被勾选的词条 ID；
-- `explanation_<termId>`：该词修改后的释义。
-
-未出现在 `term_ids` 里的词会被置为未勾选。
-
-### `POST /docs/{id}/preview`
-
-返回渲染后的正文 HTML 片段（不含页面框架），用于页面局部刷新预览。
-
-表单字段同 `save`。
-
-### `POST /docs/{id}/write`
-
-提交写回。表单字段：
-
-- `term_ids` / `explanation_<termId>`：可选，存在时先保存；
-- `force=1`：强制覆盖远端（跳过冲突检查）。
-
-行为：入队后立即重定向。若存在下一篇待审核文章，跳到下一篇；否则回到首页并带上完成标记。
-
-冲突时不会入队，而是把错误写进文章记录，页面显示「强制覆盖远端」按钮。
-
-### `POST /docs/{id}/retry`
-
-重跑一篇文章的处理：重置状态 → 缺分类则重新分类 → 缺文档则重新建档 → 重新抽词释义。
-
-### `POST /docs/{id}/retention`
-
-修改保留状态，表单字段 `retention_status`，取值 `active` / `archived` / `trash`。
-
-### `POST /docs/{id}/library`
-
-修改所属库。表单字段 `library_id`。
-
-会在新库建档、尝试删除旧库文档、清空哈希基线；若文章尚未抽词，会立即按新库倍率抽词。
-
-### `POST /docs/{id}/terms/{termId}/regenerate`
-
-重新生成某个词的释义，**绕过缓存**。无请求体。
-
-### `POST /docs/{id}/terms/add`
-
-手动添加注释词。
-
-| 字段 | 说明 |
+| 表单字段 | 含义 |
 |---|---|
-| `term` | 必填，必须能在正文可注区域定位到 |
-| `explanation` | 可选，留空则调用模型生成 |
+| `draft_changes` | JSON 数组，无变动时传 `[]`。每项带 ID、Revision、Selected、Explanation 和 Extensions，须保留补充释义。 |
+| `confirmed_terms` | 词条 ID 到本次保存后版本号的 JSON 映射。写回时核对完整列表。 |
+| `confirmed_library` | 当前已确认的库 ID。改库的目标另传 `library_id`。 |
 
-定位不到的词会被拒绝并提示「正文中找不到该词」。
+草稿成功保存后响应头含 `X-Draft-Saved: 1`，仅表示编辑已保存。JSON 模式下草稿版本冲突返回 HTTP 409。旧版全量表单不能替代草稿变更集。具体字段以 [前端提交逻辑](../app/static/kr-bauhaus-20261118/interface.js) 和 [草稿处理](../goapp/draft.go) 为准。
+
+### 审核操作
+
+在路径前加 `POST /docs/{id}`。
+
+| 路径 | 操作 |
+|---|---|
+| `/save` | 保存草稿，无远端写入。 |
+| `/preview` | 通过勾选项和释义表单生成预览 HTML，不入队。 |
+| `/terms/add` | 手动添加，传 term。可先传 locate=1 查询命中，再带 location 确认。正文命中添加主词条，释义命中追加补充解释。 |
+| `/terms/{termId}/regenerate` | 重新生成一条主释义。 |
+| `/terms/{termId}/extension` | 重新生成已有补充释义，传 regenerate=1、word 和 source。新增统一走手动输入。 |
+| `/terms/double` | 追加后台倍增任务。 |
+| `/library` | 修改本地归类，保留旧库文档。 |
+| `/retry` | 重试处理，保留人工修改，不创建远端文档。 |
+| `/retention` | retention_status 可选 active、archived、trash。 |
+| `/write` | 核验目标与版本后提交后台任务，页面可继续切换。远端冲突可能在入队后才发现。force=1 会覆盖远端修改，仅在人工确认后使用。 |
 
 ## 批量
 
@@ -248,8 +222,9 @@ knowledge-relay [参数]
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `-addr` | `:8011` | 监听地址 |
-| `-root` | `/opt/knowledge-relay` | 项目根目录，配置、数据、模板都相对它定位 |
+| `-root` | `/opt/knowledge-relay` | 配置、数据和静态文件的根目录。模板相对于工作目录 |
 | `-check <路径>` | 空 | 只做数据库迁移检查：补列、`quick_check`、输出各表计数 |
+| `-reset-password-user <用户名>` | 空 | 仅支持已有管理员，从标准输入读取新密码，撤销该用户旧会话 |
 | `-check-yuque` | `false` | 用当前配置读取第一个库的目录，验证语雀通道是否可用 |
 | `-reflow-doc <id>` | `0` | 重排指定文章正文的换行（用于修正 HTML 导入的长段落） |
 | `-reflow-force` | `false` | 配合 `-reflow-doc`，未指定时只做 dry-run |
@@ -261,7 +236,7 @@ knowledge-relay [参数]
 ./knowledge-relay -addr 127.0.0.1:8010 -root /opt/knowledge-relay
 
 # 迁移前先检查数据库
-./knowledge-relay -root /opt/knowledge-relay -check /opt/knowledge-relay/data/kb.db
+./knowledge-relay -root /opt/knowledge-relay -check /opt/knowledge-relay/data/upgrade-check.db
 
 # 验证语雀凭据与目录权限
 ./knowledge-relay -root /opt/knowledge-relay -check-yuque

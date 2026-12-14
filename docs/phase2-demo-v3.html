@@ -1,0 +1,747 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>知序 · 二期权限与用户隔离演示 v3</title>
+<style>
+:root {
+  --bg: #f4f7f5;
+  --surface: #ffffff;
+  --surface-soft: #eef3ef;
+  --surface-raised: #fbfcfb;
+  --ink: #17241e;
+  --muted: #68766e;
+  --line: #d9e2dc;
+  --line-strong: #b9c8bf;
+  --accent: #176b58;
+  --accent-strong: #0e5747;
+  --accent-soft: #e1f0ea;
+  --info: #3d6573;
+  --info-soft: #e8f0f2;
+  --warning: #9b6a17;
+  --warning-soft: #fff4d9;
+  --danger: #b34f48;
+  --danger-soft: #fdecea;
+  --success: #2c765d;
+  --success-soft: #e4f2ec;
+  --shadow-sm: 0 2px 8px rgba(23, 36, 30, .05);
+  --shadow-md: 0 14px 34px rgba(23, 36, 30, .08);
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 22px;
+  --font-sans: "Noto Sans SC", "Source Han Sans CN", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+}
+
+* { box-sizing: border-box; }
+html { min-width: 320px; background: var(--bg); scroll-behavior: smooth; }
+body { min-height: 100vh; margin: 0; color: var(--ink); background: var(--bg); font: 400 14px/1.65 var(--font-sans); text-rendering: optimizeLegibility; }
+::selection { color: var(--accent-strong); background: #d6ebe3; }
+button, input, select, textarea { font: inherit; }
+button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+button { cursor: pointer; color: inherit; }
+button:disabled { cursor: not-allowed; opacity: .55; }
+button:disabled:hover { transform: none; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { color: var(--accent-strong); text-decoration: underline; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid rgba(23, 107, 88, .24); outline-offset: 3px; }
+h1, h2, h3, h4, p { margin-top: 0; }
+h1, h2, h3, h4 { color: var(--ink); font-weight: 700; letter-spacing: -.025em; }
+[hidden] { display: none !important; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+.shell { width: min(100% - 40px, 1280px); margin: 0 auto; }
+.mono { font-family: var(--font-mono); }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.spacer { flex: 1; }
+
+.topbar { position: sticky; top: 0; z-index: 40; border-bottom: 1px solid var(--line); background: rgba(244, 247, 245, .94); backdrop-filter: blur(16px); }
+.topbar-inner { display: flex; align-items: center; gap: 28px; min-height: 74px; }
+.brand { display: inline-flex; align-items: center; gap: 11px; min-width: 220px; color: var(--ink); }
+.brand:hover { color: var(--ink); text-decoration: none; }
+.brand-icon { display: grid; place-items: center; width: 38px; height: 38px; color: var(--accent); border: 1px solid #c5ded4; border-radius: 12px; background: var(--accent-soft); font-size: 18px; font-weight: 750; }
+.brand strong { display: block; font-size: 15px; letter-spacing: .015em; }
+.brand small { display: block; color: var(--muted); font-size: 11px; letter-spacing: .04em; }
+.topnav { display: flex; align-items: center; gap: 5px; margin-left: auto; }
+.topnav button { display: inline-flex; align-items: center; min-height: 38px; padding: 7px 12px; color: var(--muted); border: 0; border-radius: 10px; background: transparent; font-size: 13px; font-weight: 650; transition: color 140ms ease, background 140ms ease; }
+.topnav button:hover, .topnav button.active { color: var(--accent-strong); background: var(--accent-soft); }
+.local-mode { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.local-mode i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+
+.admin-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 30px; padding: 34px 0 70px; }
+.sidebar { position: sticky; top: 96px; align-self: start; min-width: 0; }
+.side-caption { margin: 0 10px 11px; color: var(--muted); font-size: 11px; font-weight: 750; letter-spacing: .14em; }
+.side-nav { display: grid; gap: 6px; }
+.side-nav button { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 52px; padding: 9px 12px; color: var(--muted); border: 1px solid transparent; border-radius: 12px; background: transparent; text-align: left; transition: color 140ms ease, border-color 140ms ease, background 140ms ease, transform 140ms ease; }
+.side-nav button:hover { color: var(--ink); border-color: var(--line); background: var(--surface); transform: translateY(-1px); }
+.side-nav button.active { color: var(--accent-strong); border-color: #c6dfd5; background: var(--accent-soft); }
+.nav-num { min-width: 22px; color: currentColor; font: 700 10px/1 var(--font-mono); opacity: .72; }
+.side-copy { flex: 1; min-width: 0; font-size: 13px; font-weight: 650; }
+.side-nav small { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; font-weight: 400; }
+.side-count { min-width: 22px; color: var(--muted); font: 700 10px var(--font-mono); text-align: right; }
+.side-bottom { margin-top: 18px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-sm); }
+.side-bottom p { margin: 0 0 8px; color: var(--muted); font-size: 11px; }
+.side-bottom .tag { margin-top: 5px; }
+ .side-collapse { display: none; }
+
+.content { min-width: 0; }
+.breadcrumb { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; color: var(--muted); font-size: 11px; }
+.breadcrumb strong { color: var(--accent); font-weight: 700; }
+.demo-notice { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 24px; padding: 13px 16px; color: var(--info); border: 1px solid #cbdde1; border-radius: var(--radius-md); background: var(--info-soft); box-shadow: var(--shadow-sm); font-size: 12px; }
+.demo-notice::before { content: ""; width: 8px; height: 8px; margin-top: 6px; flex: none; border-radius: 50%; background: currentColor; }
+.demo-notice strong { color: var(--ink); font-weight: 750; }
+.notice-code { margin-left: auto; color: var(--muted); font: 700 10px var(--font-mono); white-space: nowrap; }
+.view { animation: enter 180ms ease; }
+@keyframes enter { from { opacity: .6; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+
+.page-intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 24px; padding-bottom: 22px; border-bottom: 1px solid var(--line); }
+.page-intro::after { display: none; }
+.eyebrow, .kicker { margin: 0 0 9px; color: var(--accent); font-size: 11px; font-weight: 750; letter-spacing: .14em; }
+.page-intro h1 { margin: 0 0 9px; font-size: clamp(1.85rem, 3vw, 2.4rem); line-height: 1.2; }
+.page-intro p { max-width: 720px; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.75; }
+.intro-actions { display: flex; align-items: center; justify-content: flex-end; gap: 9px; flex-wrap: wrap; }
+
+.primary, .secondary, .ghost, .danger { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 8px 14px; border: 1px solid var(--accent); border-radius: 10px; font-size: 12px; font-weight: 700; transition: color 140ms ease, background 140ms ease, border-color 140ms ease, transform 140ms ease; }
+.primary { color: #fff; background: var(--accent); }
+.primary:hover { color: #fff; border-color: var(--accent-strong); background: var(--accent-strong); transform: translateY(-1px); }
+.secondary { color: var(--accent-strong); background: var(--accent-soft); }
+.secondary:hover { color: var(--accent-strong); border-color: #a8cbbd; background: #d5e9e0; transform: translateY(-1px); }
+.ghost { color: var(--muted); border-color: var(--line); background: var(--surface); }
+.ghost:hover { color: var(--ink); border-color: var(--line-strong); background: var(--surface-raised); transform: translateY(-1px); }
+.danger { color: #fff; border-color: var(--danger); background: var(--danger); }
+.danger:hover { color: #fff; border-color: #963f3a; background: #963f3a; transform: translateY(-1px); }
+.compact { min-height: 31px; padding: 5px 10px; border-radius: 8px; font-size: 11px; }
+.text-button { padding: 3px 0; color: var(--accent); border: 0; border-bottom: 1px solid transparent; background: transparent; font-size: 11px; }
+.text-button:hover { color: var(--accent-strong); border-bottom-color: currentColor; transform: none; }
+.actions { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+.stat { min-width: 0; padding: 17px 18px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-sm); }
+.stat small { display: block; color: var(--muted); font-size: 11px; }
+.stat strong { display: block; margin: 6px 0 3px; color: var(--ink); font-size: 26px; line-height: 1.15; }
+.stat em { color: var(--accent); font-style: normal; font-size: 11px; }
+
+.panel { margin-bottom: 18px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-sm); }
+.panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 21px 23px; border-bottom: 1px solid var(--line); }
+.panel-head h2 { margin: 0 0 5px; font-size: 19px; line-height: 1.35; }
+.panel-head p { margin: 0; color: var(--muted); font-size: 12px; }
+.panel-body { padding: 22px 23px; }
+.panel-foot { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 14px 23px; border-top: 1px solid var(--line); background: var(--surface-raised); font-size: 11px; }
+
+.badge, .tag { display: inline-flex; align-items: center; gap: 5px; width: max-content; max-width: 100%; padding: 4px 8px; border: 1px solid transparent; border-radius: 999px; font-size: 10px; font-weight: 700; white-space: nowrap; }
+.badge::before { content: ""; width: 5px; height: 5px; flex: none; border-radius: 50%; background: currentColor; }
+.badge.ok { color: var(--success); border-color: #c5dfd2; background: var(--success-soft); }
+.badge.warn { color: var(--warning); border-color: #ead7a8; background: var(--warning-soft); }
+.badge.off { color: var(--muted); border-color: var(--line); background: var(--surface-soft); }
+.badge.bad { color: var(--danger); border-color: #efc5c0; background: var(--danger-soft); }
+.tag { color: var(--muted); border-color: var(--line); background: transparent; font-weight: 600; }
+.tag.cyan { color: var(--info); border-color: #cbdde1; background: var(--info-soft); }
+.tag.red { color: var(--accent-strong); border-color: #c5dfd2; background: var(--accent-soft); }
+
+.toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+.toolbar label { color: var(--muted); font-size: 11px; font-weight: 650; }
+.toolbar select, .toolbar input { min-height: 36px; padding: 7px 10px; color: var(--ink); border: 1px solid var(--line); border-radius: 9px; background: var(--surface); font-size: 12px; }
+.toolbar select:focus, .toolbar input:focus { border-color: var(--accent); }
+.toolbar input { min-width: 210px; }
+
+.type-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); overflow: hidden; margin-bottom: 20px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); }
+.type-strip.six { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.type-item { min-width: 0; padding: 15px 13px; border: 0; border-right: 1px solid var(--line); background: transparent; text-align: left; transition: color 140ms ease, background 140ms ease; }
+.type-item:last-child { border-right: 0; }
+.type-item:hover { color: var(--accent-strong); background: var(--accent-soft); }
+.type-item strong { display: block; font-size: 12px; }
+.type-item small { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.type-symbol { display: inline-grid; place-items: center; width: 28px; height: 28px; margin-bottom: 8px; color: var(--accent); border: 1px solid #b9d6ca; border-radius: 9px; background: var(--surface); font: 700 10px var(--font-mono); }
+
+.position-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
+.position-card { display: flex; flex-direction: column; min-width: 0; min-height: 225px; padding: 18px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-sm); }
+.position-card.incomplete { border-color: #e4cd91; background: #fffdf8; }
+.position-top { display: flex; align-items: flex-start; gap: 12px; }
+.position-icon { display: grid; place-items: center; width: 37px; height: 37px; flex: none; color: var(--accent); border: 1px solid #b9d6ca; border-radius: 10px; background: var(--accent-soft); font-size: 10px; font-weight: 750; }
+.position-title { min-width: 0; flex: 1; }
+.position-title h3 { margin: 0 0 3px; font-size: 14px; }
+.position-title p { margin: 0; color: var(--muted); font-size: 11px; }
+.position-state { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin: 14px 0 10px; }
+.completion { display: flex; align-items: center; gap: 8px; margin: 10px 0 13px; }
+.meter { height: 5px; flex: 1; overflow: hidden; border-radius: 999px; background: var(--surface-soft); }
+.meter i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.completion span { color: var(--muted); font: 10px var(--font-mono); white-space: nowrap; }
+.position-detail { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 4px 9px; margin: 0; color: var(--muted); font-size: 10px; }
+.position-detail dd { min-width: 0; margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.position-detail dd.missing { color: var(--danger); }
+.position-actions { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 16px; }
+.empty { padding: 40px 20px; border: 1px dashed var(--line-strong); border-radius: var(--radius-md); color: var(--muted); text-align: center; font-size: 12px; }
+.empty strong { display: block; margin-bottom: 6px; color: var(--ink); font-size: 17px; }
+
+.account-card { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 19px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); }
+.avatar { display: grid; place-items: center; width: 48px; height: 48px; color: var(--accent-strong); border-radius: 14px; background: var(--accent-soft); font-size: 18px; font-weight: 750; }
+.account-card h3 { margin: 0 0 3px; font-size: 15px; }
+.account-card p { margin: 0; color: var(--muted); font-size: 11px; }
+.account-card .account-meta { display: flex; gap: 8px; margin-top: 9px; flex-wrap: wrap; }
+.account-footnote { margin: 15px 0 0; padding: 12px 14px; color: var(--muted); border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); font-size: 11px; }
+.connection-list { display: grid; }
+.connection-row { display: grid; grid-template-columns: minmax(170px, 1fr) minmax(150px, 1fr) 112px auto; gap: 16px; align-items: center; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.connection-row:last-child { border-bottom: 0; }
+.connection-row strong { display: block; font-size: 12px; }
+.connection-row small { display: block; color: var(--muted); font-size: 10px; }
+.connection-detail { min-width: 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.connection-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+
+.binding-summary { display: grid; grid-template-columns: 1.3fr 1fr 1fr; overflow: hidden; margin-bottom: 18px; border: 1px solid #c6dfd5; border-radius: var(--radius-lg); background: var(--accent-soft); }
+.binding-summary > div { min-width: 0; padding: 17px 19px; border-right: 1px solid #c6dfd5; }
+.binding-summary > div:last-child { border-right: 0; }
+.binding-summary small { display: block; color: var(--muted); font: 700 10px var(--font-mono); letter-spacing: .07em; }
+.binding-summary strong { display: block; margin: 7px 0 4px; color: var(--accent-strong); font-size: 13px; overflow-wrap: anywhere; }
+.binding-summary span { color: var(--muted); font-size: 10px; }
+.rule-line { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 18px; padding: 12px 14px; color: var(--info); border: 1px solid #cbdde1; border-radius: 10px; background: var(--info-soft); font-size: 11px; }
+.rule-line b { color: var(--info); font-size: 16px; line-height: 1.3; }
+.binding-section { padding: 22px 0; border-top: 1px solid var(--line); }
+.binding-section:first-child { padding-top: 0; border-top: 0; }
+.binding-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 15px; margin-bottom: 13px; }
+.binding-title h3 { margin: 0 0 4px; font-size: 14px; }
+.binding-title p { margin: 0; color: var(--muted); font-size: 11px; }
+.binding-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.binding-option { display: flex; align-items: flex-start; gap: 11px; min-width: 0; padding: 13px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); cursor: pointer; transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease; }
+.binding-option:hover { border-color: #a8cbbd; box-shadow: var(--shadow-sm); }
+.binding-option.selected { border-color: #9fc9b7; background: var(--accent-soft); }
+.binding-option.incomplete { border-color: #e4cd91; background: #fffdf8; }
+.binding-option input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
+.option-copy { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.option-copy strong { font-size: 12px; overflow-wrap: anywhere; }
+.option-copy small { color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
+.option-state { margin-top: 4px; }
+.option-action { margin-top: 2px; }
+.gap-box { margin-bottom: 18px; padding: 16px; border: 1px solid #ead7a8; border-radius: var(--radius-md); background: var(--warning-soft); }
+.gap-box h3 { margin-bottom: 4px; color: #765216; font-size: 15px; }
+.gap-box p { margin-bottom: 12px; color: #765216; font-size: 11px; }
+.gap-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid #ead7a8; color: #765216; font-size: 11px; }
+.gap-item small { display: block; color: #8c733d; font-size: 10px; }
+.save-bar { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding-top: 19px; border-top: 1px solid var(--line); }
+.save-bar p { margin: 0; color: var(--muted); font-size: 11px; }
+.route-off { display: flex; align-items: flex-start; gap: 12px; margin: 0 0 18px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-sm); }
+.route-lock { display: grid; place-items: center; width: 28px; height: 28px; flex: none; color: var(--info); border-radius: 9px; background: var(--info-soft); font-weight: 750; }
+.route-off h3 { margin: 0 0 3px; font-size: 14px; }
+.route-off p { margin: 0; color: var(--muted); font-size: 11px; }
+.route-off .tag { margin-left: auto; }
+.compat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
+.compat-item { min-width: 0; padding: 15px; border-right: 1px solid var(--line); }
+.compat-item:last-child { border-right: 0; }
+.compat-item strong { display: block; margin-bottom: 4px; font-size: 11px; }
+.compat-item p { margin: 0; color: var(--muted); font-size: 10px; }
+
+.flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); overflow: hidden; margin-bottom: 18px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-sm); }
+.flow-node { position: relative; min-width: 0; padding: 17px; border-right: 1px solid var(--line); }
+.flow-node:last-child { border-right: 0; }
+.flow-node:not(:last-child)::after { content: "→"; position: absolute; z-index: 2; right: -11px; top: 34px; display: grid; place-items: center; width: 21px; height: 21px; color: var(--accent); border: 1px solid var(--line); border-radius: 50%; background: var(--surface); font-size: 11px; }
+.flow-node small { color: var(--muted); font: 700 10px var(--font-mono); }
+.flow-node strong { display: block; margin: 7px 0 4px; font-size: 11px; overflow-wrap: anywhere; }
+.flow-node em { color: var(--muted); font-size: 10px; font-style: normal; }
+.queue-meta { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-bottom: 15px; color: var(--muted); font-size: 11px; }
+.queue { display: grid; gap: 11px; }
+.article { display: grid; grid-template-columns: 44px minmax(0, 1fr) 160px; gap: 15px; min-width: 0; padding: 18px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-sm); }
+.article-seal { display: grid; place-items: center; width: 44px; height: 44px; color: var(--accent-strong); border: 1px solid #b9d6ca; border-radius: 12px; background: var(--accent-soft); font-size: 13px; font-weight: 750; }
+.article h3 { margin: 0 0 5px; font-size: 16px; line-height: 1.5; }
+.article-desc { margin: 0; color: var(--muted); font-size: 11px; }
+.article-meta { display: flex; gap: 7px 13px; flex-wrap: wrap; margin-top: 10px; color: var(--muted); font-size: 10px; }
+.article-route { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 10px; color: var(--accent); font-size: 10px; }
+.article-route span { padding: 3px 6px; border-radius: 6px; background: var(--accent-soft); }
+.article-side { display: flex; flex-direction: column; align-items: flex-end; gap: 9px; min-width: 0; }
+.article-side .badge { align-self: flex-end; }
+.article-side small { color: var(--muted); font-size: 10px; text-align: right; overflow-wrap: anywhere; }
+.article-actions { display: flex; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+.article-progress { grid-column: 2 / -1; }
+.article-progress .track { height: 5px; margin: 4px 0 6px; overflow: hidden; border-radius: 999px; background: var(--surface-soft); }
+.article-progress .track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 350ms ease; }
+.article-progress small { color: var(--muted); font-size: 10px; }
+.failure-note { margin-top: 9px; padding: 8px 10px; color: var(--danger); border: 1px solid #efc5c0; border-radius: 8px; background: var(--danger-soft); font-size: 10px; }
+
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
+.form-field { display: grid; align-content: start; gap: 6px; }
+.form-field.full { grid-column: 1 / -1; }
+.form-field label, .form-field > span { font-size: 11px; font-weight: 700; }
+.required { color: var(--danger); }
+.form-field input, .form-field select, .form-field textarea { width: 100%; min-height: 40px; padding: 8px 10px; color: var(--ink); border: 1px solid var(--line-strong); border-radius: 9px; outline: 0; background: var(--surface); font-size: 12px; }
+.form-field textarea { min-height: 84px; resize: vertical; }
+.form-field input:focus, .form-field select:focus, .form-field textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(23, 107, 88, .1); }
+.form-field small { color: var(--muted); font-size: 10px; }
+.form-field .invalid { border-color: var(--danger); background: var(--danger-soft); }
+.form-feedback { margin-top: 16px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; font-size: 11px; }
+.form-feedback.warn { color: #765216; border-color: #ead7a8; background: var(--warning-soft); }
+.form-feedback.ok { color: var(--success); border-color: #c5dfd2; background: var(--success-soft); }
+.form-feedback.bad { color: var(--danger); border-color: #efc5c0; background: var(--danger-soft); }
+
+.modal-backdrop { position: fixed; z-index: 80; inset: 0; display: none; align-items: center; justify-content: center; padding: 22px; background: rgba(23, 36, 30, .34); }
+.modal-backdrop.show { display: flex; }
+.modal { width: min(680px, 100%); max-height: 90vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-md); }
+.modal.wide { width: min(860px, 100%); }
+.modal-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 21px 23px; border-bottom: 1px solid var(--line); background: rgba(255, 255, 255, .96); backdrop-filter: blur(12px); }
+.modal-head h2 { margin: 0 0 5px; font-size: 21px; }
+.modal-head p { margin: 0; color: var(--muted); font-size: 11px; }
+.modal-close { display: grid; place-items: center; width: 31px; height: 31px; color: var(--muted); border: 1px solid var(--line); border-radius: 9px; background: var(--surface); font-size: 18px; }
+.modal-close:hover { color: var(--ink); border-color: var(--line-strong); background: var(--surface-soft); }
+.modal-body { padding: 23px; }
+.modal-foot { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 23px; border-top: 1px solid var(--line); background: var(--surface-raised); }
+.modal-foot .foot-note { color: var(--muted); font-size: 10px; }
+.modal-foot .actions { justify-content: flex-end; }
+.preview-layout { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 17px; }
+.preview-paper { padding: 20px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); }
+.preview-paper h3 { margin: 0 0 13px; font-size: 21px; line-height: 1.5; }
+.preview-paper p { color: var(--muted); font-size: 12px; line-height: 1.9; }
+.preview-paper blockquote { margin: 15px 0; padding: 11px 13px; color: var(--info); border-left: 3px solid var(--info); border-radius: 0 9px 9px 0; background: var(--info-soft); font-size: 11px; }
+.preview-side { padding: 16px; border-radius: var(--radius-md); background: var(--surface-soft); }
+.preview-side h4 { margin: 0 0 12px; font-size: 12px; }
+.preview-side dl { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 8px; margin: 0; font-size: 10px; }
+.preview-side dt { color: var(--muted); }
+.preview-side dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.preview-select { display: grid; grid-template-columns: 100px minmax(0, 1fr); align-items: center; gap: 10px; margin-bottom: 17px; font-size: 11px; }
+.preview-select select { min-height: 38px; padding: 7px 9px; color: var(--ink); border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); }
+.receipt { margin-top: 15px; padding: 12px 14px; color: var(--success); border: 1px solid #c5dfd2; border-radius: 10px; background: var(--success-soft); font-size: 10px; }
+.toast { position: fixed; z-index: 100; left: 50%; bottom: 25px; max-width: min(580px, calc(100% - 24px)); padding: 12px 19px; color: #fff; border: 1px solid rgba(255,255,255,.12); border-radius: 12px; background: var(--accent-strong); box-shadow: var(--shadow-md); font-size: 11px; opacity: 0; transform: translate(-50%, 12px); pointer-events: none; transition: opacity 180ms ease, transform 180ms ease; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.footer { display: flex; justify-content: space-between; gap: 18px; padding: 0 0 34px; color: var(--muted); font-size: 11px; }
+
+@media (max-width: 1100px) {
+  .admin-layout { grid-template-columns: 205px minmax(0, 1fr); gap: 22px; }
+  .topbar-inner { gap: 18px; }
+  .brand { min-width: 190px; }
+  .local-mode { display: none; }
+  .position-grid { grid-template-columns: 1fr; }
+  .connection-row { grid-template-columns: minmax(150px, 1fr) 130px 105px auto; gap: 10px; }
+  .type-strip { grid-template-columns: repeat(3, 1fr); }
+  .type-item:nth-child(3n) { border-right: 0; }
+  .type-item { border-bottom: 1px solid var(--line); }
+  .type-strip.six { grid-template-columns: repeat(3, 1fr); }
+  .compat-grid { grid-template-columns: repeat(2, 1fr); }
+  .compat-item:nth-child(2n) { border-right: 0; }
+  .compat-item:nth-child(-n + 2) { border-bottom: 1px solid var(--line); }
+}
+
+@media (max-width: 760px) {
+  .shell { width: calc(100% - 24px); }
+  .topbar-inner { min-height: 66px; gap: 12px; flex-wrap: wrap; padding: 10px 0; }
+  .brand { min-width: 0; gap: 8px; }
+  .brand-icon { width: 34px; height: 34px; border-radius: 10px; font-size: 16px; }
+  .brand small { display: none; }
+  .topnav { order: 3; width: 100%; justify-content: space-between; gap: 5px; margin-left: 0; }
+  .topnav button { flex: 1; justify-content: center; min-height: 36px; padding: 6px 8px; font-size: 11px; }
+  .admin-layout { grid-template-columns: 1fr; gap: 16px; padding-top: 17px; }
+  .sidebar { position: static; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+  .side-caption, .side-bottom { display: none; }
+  .side-nav { display: flex; gap: 5px; overflow-x: auto; padding-bottom: 1px; }
+  .side-nav button { min-width: 132px; min-height: 43px; padding: 7px 9px; border: 1px solid var(--line); background: var(--surface); }
+  .side-nav button.active { border-color: #c6dfd5; background: var(--accent-soft); }
+  .side-nav small, .side-count { display: none; }
+  .breadcrumb { margin-bottom: 14px; }
+  .demo-notice { margin-bottom: 18px; }
+  .notice-code { display: none; }
+  .page-intro { align-items: flex-start; flex-direction: column; gap: 15px; padding-bottom: 19px; }
+  .page-intro h1 { font-size: 28px; }
+  .intro-actions { justify-content: flex-start; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .stat { padding: 13px 14px; }
+  .stat strong { font-size: 23px; }
+  .panel-head, .panel-body { padding: 17px; }
+  .panel-head { flex-direction: column; }
+  .panel-head > div:last-child:empty { display: none; }
+  .panel-foot { padding: 13px 17px; align-items: flex-start; flex-direction: column; }
+  .account-card { grid-template-columns: 42px minmax(0, 1fr); padding: 15px; }
+  .account-card > .ghost { grid-column: 2; justify-self: start; }
+  .avatar { width: 42px; height: 42px; }
+  .connection-row { grid-template-columns: 1fr auto; gap: 8px; }
+  .connection-row .connection-detail { grid-column: 1 / -1; }
+  .connection-row .badge { grid-column: 2; grid-row: 1; }
+  .connection-row .connection-actions { grid-column: 1 / -1; justify-content: flex-start; }
+  .binding-summary { grid-template-columns: 1fr; }
+  .binding-summary > div { border-right: 0; border-bottom: 1px solid #c6dfd5; }
+  .binding-summary > div:last-child { border-bottom: 0; }
+  .binding-options { grid-template-columns: 1fr; }
+  .binding-title { flex-direction: column; }
+  .flow { grid-template-columns: 1fr 1fr; }
+  .flow-node:nth-child(2) { border-right: 0; }
+  .flow-node:nth-child(-n + 2) { border-bottom: 1px solid var(--line); }
+  .flow-node:nth-child(2)::after { display: none; }
+  .flow-node:nth-child(3)::after { content: "↓"; right: auto; left: calc(50% - 10px); top: auto; bottom: -11px; }
+  .compat-grid { grid-template-columns: 1fr 1fr; }
+  .article { grid-template-columns: 40px minmax(0, 1fr); gap: 11px; padding: 14px; }
+  .article-seal { width: 40px; height: 40px; font-size: 12px; }
+  .article h3 { font-size: 15px; }
+  .article-side { grid-column: 2; align-items: flex-start; }
+  .article-side .badge { align-self: flex-start; }
+  .article-side small { text-align: left; }
+  .article-actions { justify-content: flex-start; }
+  .article-progress { grid-column: 2; }
+  .form-grid { grid-template-columns: 1fr; }
+  .form-field.full { grid-column: auto; }
+  .preview-layout { grid-template-columns: 1fr; }
+  .modal-backdrop { align-items: flex-end; padding: 10px; }
+  .modal { max-height: 94vh; }
+  .modal-head, .modal-body { padding: 17px; }
+  .modal-foot { align-items: flex-start; flex-direction: column; padding: 12px 17px; }
+  .modal-foot .actions { width: 100%; }
+  .modal-foot button { flex: 1; }
+  .route-off { flex-wrap: wrap; }
+  .route-off .tag { margin-left: 40px; }
+  .save-bar { align-items: flex-start; flex-direction: column; }
+  .footer { flex-direction: column; gap: 5px; }
+}
+
+@media (max-width: 420px) {
+  .type-strip, .type-strip.six { grid-template-columns: repeat(2, 1fr); }
+  .type-item:nth-child(3n) { border-right: 1px solid var(--line); }
+  .type-item:nth-child(2n) { border-right: 0; }
+  .toolbar input { width: 100%; min-width: 0; }
+  .toolbar .spacer { display: none; }
+  .position-actions { align-items: flex-start; flex-wrap: wrap; }
+  .preview-select { grid-template-columns: 1fr; }
+  .stats { gap: 7px; }
+  .binding-summary strong { font-size: 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+ .local-mode { padding: 0; border: 0; background: transparent; }
+ .position-card::after, .article::after, .article-seal::after { display: none; }
+ h1, h2, h3, h4, .brand strong, .stat strong, .avatar, .article-seal, .position-icon { font-family: var(--font-sans); }
+ h1, h2, h3, h4, .brand strong, .stat strong { font-weight: 700; }
+ .eyebrow, .kicker, .side-caption, .breadcrumb { font-family: var(--font-sans); }
+ .brand strong { font-size: 15px; }
+ .stat strong { font-size: 26px; }
+ .avatar { font-size: 18px; }
+ .article-seal { font-size: 13px; }
+ .position-icon { font-size: 10px; }
+ .auth-gate { position: fixed; z-index: 120; inset: 0; display: grid; place-items: center; padding: 24px; background: var(--bg); }
+ .auth-card { width: min(760px, 100%); padding: 34px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-md); }
+ .auth-brand { display: flex; align-items: center; gap: 11px; margin-bottom: 30px; }
+ .auth-brand strong { display: block; color: var(--ink); font-size: 15px; }
+ .auth-brand small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+ .auth-card h1 { margin: 0 0 10px; font-size: clamp(1.9rem, 4vw, 2.65rem); }
+ .auth-lead { max-width: 600px; margin: 0 0 22px; color: var(--muted); font-size: 13px; line-height: 1.75; }
+ .auth-role-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+ .auth-role { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-width: 0; padding: 14px; color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); text-align: left; transition: border-color 140ms ease, background 140ms ease, transform 140ms ease; }
+ .auth-role:hover { border-color: #9fc9b7; background: var(--accent-soft); transform: translateY(-1px); }
+ .role-mark { display: grid; place-items: center; width: 34px; height: 34px; color: var(--accent-strong); border-radius: 10px; background: var(--accent-soft); font-size: 12px; font-weight: 800; }
+ .auth-role strong { display: block; font-size: 12px; }
+ .auth-role small { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; line-height: 1.5; }
+ .role-arrow { color: var(--accent); font-size: 11px; white-space: nowrap; }
+ .current-user { display: inline-flex; align-items: center; min-height: 30px; padding: 5px 10px; color: var(--accent-strong); border: 1px solid #c5dfd2; border-radius: 999px; background: var(--accent-soft); font-size: 11px; font-weight: 700; white-space: nowrap; }
+ .logout-button { white-space: nowrap; }
+ .scope-panel { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 18px; padding: 13px 15px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-sm); }
+ .scope-panel strong { display: block; margin-bottom: 2px; font-size: 12px; }
+ .scope-panel p { margin: 0; color: var(--muted); font-size: 11px; }
+ .scope-panel select { min-height: 35px; min-width: 190px; padding: 6px 9px; color: var(--ink); border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); font-size: 11px; }
+ .user-card-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+ .user-card { display: grid; gap: 8px; padding: 15px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); }
+ .user-card.active { border-color: #9fc9b7; background: var(--accent-soft); }
+ .user-card strong { font-size: 13px; }
+ .user-card small { color: var(--muted); font-size: 10px; }
+ .user-card .tag { justify-self: start; }
+ .forbidden-box { display: grid; gap: 15px; padding: 22px; border: 1px solid #efc5c0; border-radius: var(--radius-md); background: var(--danger-soft); }
+ .http-status { display: inline-flex; align-items: center; justify-content: center; width: max-content; min-width: 65px; padding: 7px 10px; color: var(--danger); border: 1px solid #efc5c0; border-radius: 10px; background: #fff; font: 800 16px var(--font-mono); }
+ .forbidden-box h3 { margin: 0; color: var(--danger); font-size: 17px; }
+ .forbidden-box p { margin: 0; color: #76514d; font-size: 12px; }
+ .forbidden-meta { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 6px 10px; margin: 0; color: #76514d; font-size: 11px; }
+ .forbidden-meta dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+ .admin-setting-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+ .admin-setting-grid .panel { margin-bottom: 0; }
+ @media (max-width: 760px) {
+   .auth-card { padding: 22px; }
+   .auth-role-grid { grid-template-columns: 1fr; }
+   .auth-role { grid-template-columns: 34px minmax(0, 1fr) auto; }
+   .current-user { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+   .scope-panel { align-items: flex-start; flex-direction: column; }
+   .scope-panel select { width: 100%; min-width: 0; }
+   .user-card-grid, .admin-setting-grid { grid-template-columns: 1fr; }
+ }
+</style>
+</head>
+<body>
+<div class="auth-gate" id="auth-gate">
+ <section class="auth-card" aria-labelledby="auth-title">
+  <div class="auth-brand"><span class="brand-icon">知</span><div><strong>知序 · 二期演示</strong><small>离线登录与权限范围模拟</small></div></div>
+  <p class="eyebrow">LOCAL AUTH / PHASE 02</p>
+  <h1 id="auth-title">选择演示身份</h1>
+  <p class="auth-lead">登录后将按角色跳转到对应入口。管理员默认进入系统管理后台，普通用户默认进入文章队列首页 /，可从菜单进入自己的工作台。</p>
+  <div class="auth-role-grid">
+   <button class="auth-role" data-login-user="admin"><span class="role-mark">A</span><span><strong>管理员 · admin</strong><small>系统后台、用户管理、全部范围切换</small></span><span class="role-arrow">进入 →</span></button>
+   <button class="auth-role" data-login-user="u-alice"><span class="role-mark">U</span><span><strong>普通用户 · 林舟</strong><small>自己的连接、位置、工作台与文章队列</small></span><span class="role-arrow">进入 →</span></button>
+   <button class="auth-role" data-login-user="u-bob"><span class="role-mark">U</span><span><strong>普通用户 · 周青</strong><small>另一组独立的文章与配置范围</small></span><span class="role-arrow">进入 →</span></button>
+  </div>
+  <div class="form-feedback warn">所有登录、授权、连接与文章写入均为本页模拟，不保存密码，不访问外部服务。</div>
+ </section>
+</div>
+<header class="topbar">
+ <div class="shell topbar-inner">
+   <a class="brand" href="#admin" aria-label="知序管理后台"><span class="brand-icon">知</span><span><strong>知序</strong><small>知识库中转站 · 管理后台</small></span></a>
+  <nav class="topnav" aria-label="主导航"><button data-view="admin-settings" data-admin-only hidden>系统后台</button><button data-view="users" data-admin-only hidden>用户管理</button><button data-view="connections" class="active">账户连接</button><button data-view="workspace">工作台</button><button data-view="queue">文章队列</button></nav>
+  <span class="current-user" id="current-user" hidden></span><button class="text-button logout-button" data-action="logout" hidden>退出登录</button>
+  <span class="local-mode"><i></i> 离线演示 · 数据仅存于本页</span>
+ </div>
+</header>
+<div class="shell admin-layout" id="admin">
+ <aside class="sidebar">
+  <p class="side-caption">ADMIN / PHASE 02</p>
+  <nav class="side-nav" aria-label="账户管理六层导航">
+   <button data-view="admin-settings" data-admin-only hidden><span class="nav-num">00</span><span class="side-copy">系统管理后台<small>/admin/settings 默认入口</small></span></button>
+   <button data-view="users" data-admin-only hidden><span class="nav-num">00</span><span class="side-copy">用户管理<small>/admin/users 仅管理员</small></span></button>
+   <button data-view="connections" class="active"><span class="nav-num">01</span><span class="side-copy">账户与连接<small>当前用户授权范围</small></span></button>
+   <button data-view="sources"><span class="nav-num">02</span><span class="side-copy">导入来源配置<small>五类文章入口</small></span><span class="side-count" id="side-source-count">5</span></button>
+   <button data-view="libraries"><span class="nav-num">03</span><span class="side-copy">文章库目标配置<small>六类目标系统</small></span><span class="side-count" id="side-library-count">6</span></button>
+   <button data-view="storage"><span class="nav-num">04</span><span class="side-copy">存储目标配置<small>五类副本位置</small></span><span class="side-count" id="side-storage-count">5</span></button>
+   <button data-view="workspace"><span class="nav-num">05</span><span class="side-copy">工作台编排<small>引用已创建位置</small></span><span class="side-count">→</span></button>
+   <button data-view="queue"><span class="nav-num">06</span><span class="side-copy">文章队列<small>统一处理与回执</small></span><span class="side-count" id="side-queue-count">4</span></button>
+  </nav>
+  <div class="side-bottom"><p><strong>二期演示边界</strong></p><p>仅用于查看配置关系和处理状态。所有授权、连接与写入均为本页模拟。</p><span class="tag cyan">本地离线演示</span></div>
+ </aside>
+ <main class="content">
+  <div class="breadcrumb"><span>知序</span><span>/</span><span>二期管理</span><span>/</span><strong id="breadcrumb-current">账户与连接</strong></div>
+   <div class="demo-notice"><strong>需求评审演示</strong><span>登录、角色菜单、用户范围、越权拦截、授权、连接、写入和回执均为本地模拟。</span><span class="notice-code">SELF-CONTAINED / V3</span></div>
+  <div id="view-root"></div>
+ </main>
+</div>
+<footer class="shell footer"><span>知序 · 先配置位置，再编排文章流</span><span>保留一期 SimpRead / inbox / 语雀 / GitHub 兼容语义</span></footer>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="modal-backdrop" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><section class="modal" id="modal-box"><div class="modal-head"><div><h2 id="modal-title"></h2><p id="modal-subtitle"></p></div><button class="modal-close" id="modal-close" aria-label="关闭弹窗">×</button></div><div class="modal-body" id="modal-body"></div><div class="modal-foot" id="modal-foot"></div></section></div>
+<script>
+(function(){
+'use strict';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const kindNames={source:'导入来源',library:'文章库目标',storage:'存储目标'};
+const typeNames={feed:'直接 Feed',reader:'阅读器账号',webhook:'通用 Webhook',file:'本地文件 / 文件夹',api:'通用 HTTP API',yuque:'语雀',vault:'Markdown Vault',siyuan:'思源笔记',joplin:'Joplin',notion:'Notion',onenote:'OneNote',local:'本地文件夹',webdav:'WebDAV',s3:'S3',git:'Git 仓库',baidu:'百度网盘'};
+const typeHints={feed:'RSS / Atom / JSON Feed',reader:'订阅、收藏夹与阅读状态',webhook:'外部服务主动推送文章',file:'Markdown / HTML / inbox 扫描',api:'中转站主动读取文章接口',yuque:'知识库、文档与十五个内部分类',vault:'Obsidian / Logseq 的 Markdown 文章库',siyuan:'笔记本、文档、资源与块',joplin:'笔记、笔记本、标签与同步',notion:'页面、数据库与内容块',onenote:'Microsoft 账户 · HTML 页面',local:'文章文件、附件或备份目录',webdav:'NAS / Nextcloud 远程目录',s3:'AWS 或兼容对象存储',git:'GitHub / Gitee 版本化副本',baidu:'云盘中的文件、图片与附件副本'};
+const fieldDefs={
+ feed:[['address','Feed 订阅地址','订阅地址（演示值）'],['schedule','读取频率','每 30 分钟']],
+ reader:[['endpoint','阅读器连接名称','FreshRSS 演示连接'],['token','账户访问令牌','填入任意演示令牌']],
+ webhook:[['path','Webhook 接收路径','/ingest/simpread'],['token','个人 Webhook 令牌','令牌已配置（演示）']],
+ file:[['path','本地目录或上传入口','inbox/'],['formats','文件格式','Markdown / HTML']],
+ api:[['endpoint','文章接口标识','文章列表接口（演示）'],['mapping','标题与正文字段映射','title / content']],
+ yuque:[['namespace','知识库 namespace','reading-notes'],['slug','知识库 slug','inbox']],
+ vault:[['path','Vault 实际目录','notes/reading'],['format','文章文件格式','Markdown']],
+ siyuan:[['notebook','目标笔记本','阅读收集'],['token','API 访问令牌','演示令牌']],
+ joplin:[['notebook','目标笔记本','稍后读整理'],['token','API 访问令牌','演示令牌']],
+ notion:[['database','目标数据库或页面','阅读数据库（演示）'],['token','Notion 授权','演示授权']],
+ onenote:[['notebook','目标笔记本','个人知识库'],['section','目标分区','待整理']],
+ local:[['path','本地保存目录','backup_preview/']],
+ webdav:[['endpoint','WebDAV 连接名称','NAS 演示连接'],['path','远程保存目录','/reading/']],
+ s3:[['bucket','存储桶名称','reading-backup-demo'],['region','区域或端点标识','demo-region']],
+ git:[['repo','Git 仓库名称','private/reading-backup'],['branch','保存分支','main']],
+ baidu:[['path','网盘保存目录','/知序/文章副本'],['auth','百度账号授权','演示授权']]
+};
+const make=(id,kind,type,name,values,empty)=>({id,kind,type,name,values:values||{},empty:empty||[],connection:empty&&empty.length?'not_tested':'connected'});
+let configs=[
+ make('src-feed','source','feed','光影札记 Feed',{address:'feed.demo/reading',schedule:'每 30 分钟'}),
+ make('src-reader','source','reader','FreshRSS 收藏夹',{endpoint:'',token:''},['endpoint','token']),
+ make('src-hook','source','webhook','SimpRead 阅读投递',{path:'/ingest/simpread',token:'个人令牌 · 演示'},[]),
+ make('src-inbox','source','file','本地 inbox 收件箱',{path:'inbox/',formats:'Markdown / HTML'}),
+ make('src-api','source','api','项目文档 API',{endpoint:'',mapping:''},['endpoint','mapping']),
+ make('lib-yuque','library','yuque','语雀 · 阅读知识库',{namespace:'reading-notes',slug:'inbox'}),
+ make('lib-vault','library','vault','我的 Markdown Vault',{path:'notes/reading',format:'Markdown'}),
+ make('lib-siyuan','library','siyuan','思源 · 阅读笔记本',{notebook:'',token:''},['notebook','token']),
+ make('lib-joplin','library','joplin','Joplin · 稍后读',{notebook:'',token:''},['notebook','token']),
+ make('lib-notion','library','notion','Notion · 阅读数据库',{database:'',token:''},['database','token']),
+ make('lib-onenote','library','onenote','OneNote · 个人知识库',{notebook:'',section:''},['notebook','section']),
+ make('sto-local','storage','local','本地文章副本',{path:'backup_preview/'}),
+ make('sto-webdav','storage','webdav','NAS WebDAV 副本',{endpoint:'',path:''},['endpoint','path']),
+ make('sto-s3','storage','s3','S3 归档桶',{bucket:'',region:''},['bucket','region']),
+ make('sto-git','storage','git','GitHub 私有备份（一期）',{repo:'private/reading-backup',branch:'main'}),
+ make('sto-baidu','storage','baidu','百度网盘 · 文章副本',{path:'',auth:''},['path','auth'])
+];
+let connections=[
+ {id:'con-simpread',name:'SimpRead 个人令牌',role:'Webhook 接入凭证',detail:'个人令牌已设置 · 只显示掩码',status:'已配置（演示）',kind:'ok',target:'src-hook'},
+ {id:'con-freshrss',name:'FreshRSS 阅读器账户',role:'阅读器账号授权',detail:'尚未填写账户与访问令牌',status:'待授权',kind:'warn',target:'src-reader'},
+ {id:'con-yuque',name:'语雀账户',role:'文章库写入凭证',detail:'模拟工作区 · 阅读知识库',status:'模拟已连接',kind:'ok',target:'lib-yuque'},
+ {id:'con-microsoft',name:'Microsoft 账户',role:'OneNote 页面授权',detail:'未授权；页面位置也尚未完整',status:'未授权',kind:'off',target:'lib-onenote'},
+ {id:'con-baidu',name:'百度网盘账户',role:'云盘文件保存授权',detail:'未授权；保存目录尚未设置',status:'未授权',kind:'off',target:'sto-baidu'},
+ {id:'con-llm',name:'统一处理模型连接',role:'分类、术语与释义处理',detail:'分类模型与释义模型已配置（演示）',status:'模拟可用',kind:'ok',target:null}
+];
+let binding={sources:['src-feed','src-hook'],library:'lib-yuque',storage:'sto-git'};
+let currentView='connections', filters={source:'all',library:'all',storage:'all'}, searches={source:'',library:'',storage:''};
+let articles=[
+ {id:'DOC-1024',title:'摄影中 ISO 一定是越高噪点越多吗？',desc:'从暮光中的一次拍摄谈起，重新理解感光度、进光量与画面噪点之间的关系。',source:'光影札记 Feed',category:'奇偶',units:'3,842 字',terms:'12 条候选注释',state:'review',label:'待审核',detail:'目标系统内部分类 · 奇偶',target:'语雀 · 阅读知识库',storage:'GitHub 私有备份（一期）'},
+ {id:'DOC-1023',title:'那些靠人命堆出来的奇观',desc:'当宏大的建筑成为景观，也应看见它背后具体的人、劳动与代价。',source:'SimpRead 阅读投递',category:'数理',units:'5,216 字',terms:'8 条已确认注释',state:'done',label:'模拟已写入',detail:'写入回执 DEMO-YQ-023',target:'语雀 · 阅读知识库',storage:'GitHub 私有备份（一期）'},
+ {id:'DOC-1022',title:'All in Cloudflare：网站服务的集中部署与管理',desc:'把分散的服务收拢到一处，也让复杂的部署重新获得清楚的秩序。',source:'本地 inbox 收件箱',category:'编程',units:'1,262 字',terms:'6 条候选注释',state:'pending',label:'待定分类',detail:'保留人工调整内部分类',target:'语雀 · 阅读知识库',storage:'未启用'},
+ {id:'DOC-1021',title:'阅读器中的收藏，如何成为长期知识',desc:'收藏不是终点。来源、正文和注释经过统一处理后，才进入唯一的文章库。',source:'FreshRSS 收藏夹',category:'研学',units:'2,106 字',terms:'等待处理',state:'failed',label:'配置未完成',detail:'缺少阅读器连接名称与访问令牌',target:'尚未写入',storage:'未启用'}
+];
+let modalState=null,toastTimer=null,previewSource='',sequence=1030;
+const getConfig=id=>configs.find(x=>x.id===id);
+const missing=c=>fieldDefs[c.type].filter(f=>!String(c.values[f[0]]||'').trim()).map(f=>f[1]);
+const complete=c=>missing(c).length===0;
+const nameOf=id=>{const c=getConfig(id);return c?c.name:'未选择'};
+const connectedLabel=c=>complete(c)?(c.connection==='connected'?'模拟已连接':'待测试'):'信息未完整';
+function toast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),2800)}
+function badge(text,kind){return '<span class="badge '+(kind||'off')+'">'+esc(text)+'</span>'}
+function navigate(view){currentView=view;document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===view));render();window.scrollTo({top:0,behavior:'smooth'})}
+function intro(title,desc,actions){return '<div class="page-intro"><div><p class="eyebrow">ACCOUNT MANAGEMENT / PHASE 02</p><h1>'+title+'</h1><p>'+desc+'</p></div><div class="intro-actions">'+(actions||'')+'</div></div>'}
+function panel(title,desc,body,actions){return '<section class="panel workspace-card"><div class="panel-head"><div><h2>'+title+'</h2><p>'+desc+'</p></div><div>'+(actions||'')+'</div></div><div class="panel-body">'+body+'</div></section>'}
+function gapButton(id){return '<button class="text-button" data-fix="'+id+'">去补全 →</button>'}
+function viewConnections(){
+  const rows=connections.map(c=>'<div class="connection-row"><div><strong>'+esc(c.name)+'</strong><small>'+esc(c.role)+'</small></div><div class="connection-detail">'+esc(c.detail)+'</div><div>'+badge(c.status,c.kind)+'</div><div class="connection-actions"><button class="text-button" data-test-connection="'+c.id+'">检测连接</button><button class="text-button" data-toggle-connection="'+c.id+'">'+(c.kind==='ok'?'停用授权':'启用授权')+'</button><button class="text-button" data-connection="'+c.id+'">管理授权</button>'+(c.target?gapButton(c.target):'')+'</div></div>').join('');
+ return intro('账户与连接','先管理本地账户和外部授权，再让来源、文章库和存储配置引用相应连接。此处仅展示演示状态。','<button class="secondary" data-action="account-profile">账户资料</button><button class="primary" data-view="sources">开始创建位置 →</button>')+
+  '<div class="stats"><div class="stat"><small>当前本地账户</small><strong>1</strong><em>管理员 · 本地演示</em></div><div class="stat"><small>连接与授权</small><strong>'+connections.length+'</strong><em>状态独立展示</em></div><div class="stat"><small>已创建位置</small><strong>'+configs.length+'</strong><em>工作台只能引用这些位置</em></div><div class="stat"><small>必填待补全</small><strong>'+configs.filter(c=>!complete(c)).length+'</strong><em>可从工作台直接定位</em></div></div>'+
+ panel('当前账户','账户用于隔离文章、令牌和处理记录；不与外部平台账户混为一谈。','<div class="account-card"><span class="avatar">管</span><div><h3>本地管理员 · admin</h3><p>账户标识 admin · 管理本地配置与文章队列</p><div class="account-meta"><span class="tag cyan">账户已启用</span><span class="tag">个人 Webhook 令牌单独管理</span></div></div><button class="ghost compact" data-action="account-profile">查看资料</button></div><p class="account-footnote">账户与连接是授权层；导入来源、文章库目标和存储目标是有名称、有位置、有完成度的配置层。</p>')+
+  panel('连接与授权','连接状态不等同于位置配置完成度。即使授权存在，目标路径等必填项仍需补齐。',rows,'<button class="primary compact" data-action="new-account">＋ 新建平台账户</button>');
+}
+function viewPositions(kind){
+ const types=kind==='source'?['feed','reader','webhook','file','api']:kind==='library'?['yuque','vault','siyuan','joplin','notion','onenote']:['local','webdav','s3','git','baidu'];
+ const title=kind==='source'?'导入来源配置':kind==='library'?'文章库目标配置':'存储目标配置';
+ const desc=kind==='source'?'为每一种文章入口创建有名称的位置配置。工作台可多选来源，但不在此处指定文章库。':kind==='library'?'目标系统与目标系统内部分类分开。工作台恰好引用一个全局默认文章库目标。':'存储只保存副本、附件或备份；不是文章库。本演示工作台最多选择一个。';
+ const list=configs.filter(c=>c.kind===kind).filter(c=>filters[kind]==='all'||(filters[kind]==='ready'?complete(c):!complete(c))).filter(c=>(c.name+typeNames[c.type]).toLowerCase().includes(searches[kind].toLowerCase()));
+ const typeStrip='<div class="type-strip '+(types.length===6?'six':'')+'">'+types.map(t=>'<button class="type-item" data-create-type="'+t+'" data-kind="'+kind+'"><span class="type-symbol">'+({feed:'FE',reader:'RE',webhook:'WH',file:'MD',api:'API',yuque:'语',vault:'MD',siyuan:'思',joplin:'JP',notion:'N',onenote:'ON',local:'DIR',webdav:'WD',s3:'S3',git:'GIT',baidu:'云'}[t])+'</span><strong>'+typeNames[t]+'</strong><small>'+typeHints[t]+'</small></button>').join('')+'</div>';
+ const cards=list.map(c=>{const gaps=missing(c),total=fieldDefs[c.type].length,pct=Math.round((total-gaps.length)/total*100);return '<article class="position-card '+(gaps.length?'incomplete':'')+'"><div class="position-top"><span class="position-icon">'+esc(typeNames[c.type].slice(0,2))+'</span><div class="position-title"><h3>'+esc(c.name)+'</h3><p>'+esc(typeNames[c.type])+'</p></div><span class="tag">'+esc(c.id)+'</span></div><div class="position-state">'+badge(gaps.length?'待补全':'配置完整',gaps.length?'warn':'ok')+badge(connectedLabel(c),c.connection==='connected'&&gaps.length===0?'ok':'off')+'</div><div class="completion"><div class="meter"><i style="width:'+pct+'%"></i></div><span>'+(total-gaps.length)+' / '+total+' 必填</span></div><dl class="position-detail">'+fieldDefs[c.type].slice(0,3).map(f=>'<dt>'+esc(f[1])+'</dt><dd class="'+(c.values[f[0]]?'':'missing')+'">'+esc(c.values[f[0]]||'未填写')+'</dd>').join('')+'</dl>'+(gaps.length?'<div class="form-feedback warn">还缺：'+esc(gaps.join('、'))+'</div>':'')+'<div class="position-actions"><button class="secondary compact" data-edit="'+c.id+'">'+(gaps.length?'补全配置':'编辑配置')+'</button><button class="ghost compact" data-test-config="'+c.id+'">测试连接</button><span class="spacer"></span><button class="text-button" data-duplicate="'+c.id+'">创建同类型</button></div></article>'}).join('');
+ return intro(title,desc,'<button class="ghost" data-view="workspace">查看工作台绑定</button><button class="primary" data-create-kind="'+kind+'">＋ 新建'+kindNames[kind]+'</button>')+panel('可见实体类型','点击类型卡片可直接创建该类型；类型范围固定为二期需求清单。',typeStrip)+panel('已创建的位置','位置名称用于工作台引用；草稿也可保存，但缺口会在工作台明确提示。','<div class="toolbar"><label>状态筛选</label><select data-filter="'+kind+'"><option value="all" '+(filters[kind]==='all'?'selected':'')+'>全部状态</option><option value="ready" '+(filters[kind]==='ready'?'selected':'')+'>配置完整</option><option value="incomplete" '+(filters[kind]==='incomplete'?'selected':'')+'>待补全</option></select><input type="search" placeholder="筛选位置名称或类型" aria-label="筛选位置" value="'+esc(searches[kind])+'" data-search="'+kind+'"><span class="spacer"></span><span class="tag">'+list.length+' / '+configs.filter(c=>c.kind===kind).length+' 个位置</span></div><div class="position-grid">'+cards+'</div>'+(list.length?'':'<div class="empty"><strong>没有相符的位置</strong>清除筛选，或创建一个新的'+kindNames[kind]+'。</div>'), '<span class="tag">'+(kind==='source'?'五类入口':kind==='library'?'六类目标':'五类存储')+'</span>');
+}
+function bindingSource(c){const checked=binding.sources.includes(c.id),gaps=missing(c);return '<label class="binding-option '+(checked?'selected':'')+' '+(gaps.length?'incomplete':'')+'"><input type="checkbox" data-bind-source="'+c.id+'" '+(checked?'checked':'')+'><span class="option-copy"><strong>'+esc(c.name)+'</strong><small>'+esc(typeNames[c.type])+' · '+esc(c.id)+'</small><span class="option-state">'+badge(gaps.length?'缺少 '+gaps.length+' 项':'可使用',gaps.length?'warn':'ok')+'</span>'+(gaps.length?'<span class="option-action">'+gapButton(c.id)+'</span>':'')+'</span></label>'}
+function bindingSingle(c,group){const checked=group==='library'?binding.library===c.id:binding.storage===c.id,gaps=missing(c);return '<label class="binding-option '+(checked?'selected':'')+' '+(gaps.length?'incomplete':'')+'"><input type="radio" name="binding-'+group+'" data-bind-'+group+'="'+c.id+'" '+(checked?'checked':'')+'><span class="option-copy"><strong>'+esc(c.name)+'</strong><small>'+esc(typeNames[c.type])+' · '+esc(c.id)+'</small><span class="option-state">'+badge(gaps.length?'缺少 '+gaps.length+' 项':'可使用',gaps.length?'warn':'ok')+'</span>'+(gaps.length?'<span class="option-action">'+gapButton(c.id)+'</span>':'')+'</span></label>'}
+function selectedConfigs(){return [...binding.sources.map(getConfig).filter(Boolean),getConfig(binding.library),getConfig(binding.storage)].filter(Boolean)}
+function viewWorkspace(){
+ const sources=configs.filter(c=>c.kind==='source'),libs=configs.filter(c=>c.kind==='library'),stores=configs.filter(c=>c.kind==='storage');
+ const gaps=selectedConfigs().filter(c=>!complete(c));
+ const target=nameOf(binding.library),storage=binding.storage?nameOf(binding.storage):'未启用';
+ return intro('工作台编排','这里不创建连接或位置，只引用账户管理中已经创建的配置。一个或多个来源，一个全局默认文章库，零或一个存储。','<button class="secondary" data-view="sources">管理位置配置</button><button class="primary" data-action="open-preview">预览一次导入</button>')+
+ '<div class="binding-summary"><div><small>01 / INPUT SOURCES · MULTIPLE</small><strong>'+binding.sources.length+' 个已选来源</strong><span>'+esc(binding.sources.map(nameOf).join('、')||'尚未选择')+'</span></div><div><small>02 / ONE GLOBAL LIBRARY</small><strong>'+esc(target)+'</strong><span>所有来源共用的唯一主文章库</span></div><div><small>03 / ZERO OR ONE STORAGE</small><strong>'+esc(storage)+'</strong><span>只保存副本，不改变主库归属</span></div></div>'+
+ (gaps.length?'<section class="gap-box" id="binding-gaps"><h3>有 '+gaps.length+' 个已绑定位置尚未完成</h3><p>仍可查看和保存编排草稿，但开始模拟导入前需要补齐必填信息。</p>'+gaps.map(c=>'<div class="gap-item"><span>'+esc(c.name)+'<small>缺少 '+esc(missing(c).join('、'))+'</small></span>'+gapButton(c.id)+'</div>').join('')+'</section>':'')+
+ panel('当前绑定','选择已创建位置。一篇文章只写入一个文章库目标；存储采用含“不使用”的单选组。','<div class="rule-line"><b>1</b><span>一篇文章只写入一个文章库目标。来源、内部分类、标签和网站都不会让文章复制到第二个文章库。</span></div><section class="binding-section"><div class="binding-title"><div><h3>选择导入来源 <span class="tag cyan">可多选</span></h3><p>至少选择一个位置；文章仍进入同一套处理流程。</p></div><button class="text-button" data-create-kind="source">＋ 先去账户管理创建</button></div><div class="binding-options">'+sources.map(bindingSource).join('')+'</div></section><section class="binding-section"><div class="binding-title"><div><h3>选择全局默认文章库 <span class="tag red">恰好一个</span></h3><p>更改只影响之后的新导入，既有文章回执保留原目标。</p></div><button class="text-button" data-create-kind="library">管理文章库位置</button></div><div class="binding-options">'+libs.map(c=>bindingSingle(c,'library')).join('')+'</div></section><section class="binding-section"><div class="binding-title"><div><h3>选择存储目标 <span class="tag">零或一个</span></h3><p>同一篇文章是否允许多个存储在说明书中仍未决；本演示仅开放一个。</p></div><button class="text-button" data-create-kind="storage">管理存储位置</button></div><div class="binding-options"><label class="binding-option '+(!binding.storage?'selected':'')+'"><input type="radio" name="binding-storage" data-bind-storage="" '+(!binding.storage?'checked':'')+'><span class="option-copy"><strong>不使用存储目标</strong><small>文章仍能完成主文章库流程</small><span class="option-state">'+badge('允许','ok')+'</span></span></label>'+stores.map(c=>bindingSingle(c,'storage')).join('')+'</div></section><div class="save-bar"><p>当前绑定只保存在本页内。刷新后恢复演示初始状态。</p><button class="primary" data-action="save-binding">保存当前编排</button></div>')+
+ '<div class="route-off"><span class="route-lock">⌁</span><div><h3>来源 / 分类 / 标签 / 网站路由暂未启用</h3><p>当前所有来源跟随同一个全局默认文章库。内部分类与人工调整继续保留，不形成多目标分发。</p></div><span class="tag">后续版本</span></div>'+
+ '<div class="compat-grid"><div class="compat-item"><strong>SimpRead Webhook</strong><p>保留个人令牌与 /ingest/simpread 接收语义。</p></div><div class="compat-item"><strong>inbox / 页面上传</strong><p>继续接收 Markdown 与 HTML，沿用解析去重。</p></div><div class="compat-item"><strong>语雀内部分类</strong><p>十五个分类库不是六个二期目标系统。</p></div><div class="compat-item"><strong>GitHub 备份</strong><p>归入 Git 仓库存储；保留 dry-run / required 语义。</p></div></div>';
+}
+function statusClass(a){return a.state==='done'?'ok':a.state==='failed'?'bad':a.state==='processing'?'off':'warn'}
+function articleCard(a){
+ return '<article class="article" data-article-card="'+a.id+'"><span class="article-seal">'+esc(a.category)+'</span><div><h3>'+esc(a.title)+'</h3><p class="article-desc">'+esc(a.desc)+'</p><div class="article-meta"><span>'+esc(a.id)+'</span><span>'+esc(a.source)+'</span><span>'+esc(a.units)+'</span><span>'+esc(a.terms)+'</span></div><div class="article-route"><span>'+esc(a.source)+'</span>→<span>统一处理</span>→<span>'+esc(a.target)+'</span>→<span>'+esc(a.storage)+'</span></div>'+(a.state==='failed'?'<div class="failure-note">'+esc(a.detail)+'。主文章库未写入。</div>':'')+(a.progress!=null?'<div class="article-progress"><div class="track"><i style="width:'+a.progress+'%"></i></div><small>'+esc(a.detail)+'</small></div>':'')+'</div><div class="article-side">'+badge(a.label,statusClass(a))+'<small>'+esc(a.detail)+'</small><div class="article-actions"><button class="ghost compact" data-preview-article="'+a.id+'">预览</button>'+(a.state==='failed'?gapButton('src-reader'):'')+(a.state==='review'?'<button class="secondary compact" data-write-article="'+a.id+'">模拟审核并写入</button>':'')+'</div></div></article>';
+}
+function viewQueue(){
+ return intro('文章队列','每篇记录保留导入来源、统一处理阶段、唯一主文章库和独立存储结果。以下为本地模拟回执。','<button class="secondary" data-view="workspace">检查当前绑定</button><button class="primary" data-action="open-preview">＋ 导入预览</button>')+
+ '<div class="flow"><div class="flow-node"><small>01 / CREATED SOURCES</small><strong>'+binding.sources.length+' 个来源</strong><em>只引用工作台已绑定位置</em></div><div class="flow-node"><small>02 / UNIFIED PROCESS</small><strong>解析 · 去重 · 分类 · 术语 · 审核</strong><em>五类来源共用同一处理语义</em></div><div class="flow-node"><small>03 / ONE LIBRARY</small><strong>'+esc(nameOf(binding.library))+'</strong><em>每篇仅一个主文章库写入</em></div><div class="flow-node"><small>04 / OPTIONAL STORAGE</small><strong>'+esc(binding.storage?nameOf(binding.storage):'未启用')+'</strong><em>副本结果与主写入分开记录</em></div></div>'+
+ panel('统一处理队列','新导入按当前绑定生成目标快照；后续切换全局默认目标不会改写既有回执。','<div class="queue-meta"><span class="tag cyan">本地模拟</span><span>当前默认：'+esc(nameOf(binding.library))+'</span><span>存储：'+esc(binding.storage?nameOf(binding.storage):'未启用')+'</span><span>不做来源 / 分类 / 标签 / 网站路由</span></div><div class="queue">'+articles.map(articleCard).join('')+'</div>','<button class="ghost compact" data-action="simulate-duplicate">演示重复入口去重</button>');
+}
+function render(){
+ const titles={connections:'账户与连接',sources:'导入来源配置',libraries:'文章库目标配置',storage:'存储目标配置',workspace:'工作台编排',queue:'文章队列'};
+ $('#breadcrumb-current').textContent=titles[currentView];
+ let html='';if(currentView==='connections')html=viewConnections();if(['sources','libraries','storage'].includes(currentView))html=viewPositions(currentView==='sources'?'source':currentView==='libraries'?'library':'storage');if(currentView==='workspace')html=viewWorkspace();if(currentView==='queue')html=viewQueue();
+ $('#view-root').innerHTML='<div class="view">'+html+'</div>';
+ $('#side-source-count').textContent=configs.filter(c=>c.kind==='source').length;$('#side-library-count').textContent=configs.filter(c=>c.kind==='library').length;$('#side-storage-count').textContent=configs.filter(c=>c.kind==='storage').length;$('#side-queue-count').textContent=articles.length;
+}
+function openModal(title,subtitle,body,foot,wide){$('#modal-title').textContent=title;$('#modal-subtitle').textContent=subtitle||'';$('#modal-body').innerHTML=body;$('#modal-foot').innerHTML=foot||'<span></span><button class="primary" data-modal-close>关闭</button>';$('#modal-box').classList.toggle('wide',!!wide);$('#modal').classList.add('show');document.body.style.overflow='hidden';setTimeout(()=>$('#modal-close').focus(),0)}
+function closeModal(){$('#modal').classList.remove('show');document.body.style.overflow='';modalState=null}
+function openConfig(id,kind,type){
+ const old=id?getConfig(id):null;kind=old?old.kind:kind;type=old?old.type:(type||(kind==='source'?'feed':kind==='library'?'yuque':'local'));
+ modalState={mode:'config',id:id,kind:kind,type:type};
+ const values=old?old.values:{};const name=old?old.name:'';
+ const fields=fieldDefs[type].map(f=>'<div class="form-field"><label for="field-'+f[0]+'">'+esc(f[1])+' <span class="required">*</span></label><input id="field-'+f[0]+'" name="'+f[0]+'" value="'+esc(values[f[0]]||'')+'" placeholder="'+esc(f[2])+'" data-required-field><small>演示字段，不会发送网络请求</small></div>').join('');
+ const body='<form id="config-form"><div class="form-grid"><div class="form-field"><label for="config-kind">配置类别</label><input id="config-kind" value="'+kindNames[kind]+'" disabled></div><div class="form-field"><label for="config-type">实体类型</label><select id="config-type" '+(old?'disabled':'')+'>'+Object.keys(typeNames).filter(t=>{const k=['feed','reader','webhook','file','api'].includes(t)?'source':['yuque','vault','siyuan','joplin','notion','onenote'].includes(t)?'library':'storage';return k===kind}).map(t=>'<option value="'+t+'" '+(t===type?'selected':'')+'>'+typeNames[t]+'</option>').join('')+'</select></div><div class="form-field full"><label for="config-name">位置名称 <span class="required">*</span></label><input id="config-name" value="'+esc(name)+'" placeholder="例如：我的阅读收集" required><small>工作台以此名称引用已创建的位置。</small></div><div class="form-field full" id="dynamic-fields" style="display:contents">'+fields+'</div></div><div id="config-feedback" class="form-feedback warn">必填项可留空保存为草稿；工作台会显示缺口。标记为“配置完整”仍需全部必填项有值。</div></form>';
+ const foot='<span class="foot-note">不会保存真实凭证 · 仅修改页面内演示数据</span><div class="actions"><button class="ghost" data-modal-close>取消</button>'+(old?'<button class="secondary" data-action="modal-test-config">测试连接</button>':'')+'<button class="primary" data-action="save-config">'+(old?'保存配置':'创建位置')+'</button></div>';
+ openModal(old?'编辑位置':'创建'+kindNames[kind],old?old.id+' · '+typeNames[type]:'先创建位置，再回工作台引用',body,foot,false);
+}
+function saveConfig(){
+ const m=modalState;if(!m||m.mode!=='config')return;const name=$('#config-name').value.trim();if(!name){$('#config-name').classList.add('invalid');$('#config-feedback').className='form-feedback bad';$('#config-feedback').textContent='请先填写位置名称。';return}
+ const values={};document.querySelectorAll('#dynamic-fields [name]').forEach(i=>values[i.name]=i.value.trim());const old=m.id?getConfig(m.id):null;
+ if(old){old.name=name;old.values=values;old.empty=[];if(!complete(old))old.connection='not_tested'}else{const id=(m.kind==='source'?'src':m.kind==='library'?'lib':'sto')+'-custom-'+(++sequence);configs.push(make(id,m.kind,m.type,name,values))}
+ const gaps=old?missing(old):missing(configs[configs.length-1]);closeModal();render();toast(gaps.length?'位置已保存为草稿，还缺 '+gaps.join('、'):'位置已保存，必填信息完整');
+}
+function testConfig(id){const c=getConfig(id),gaps=missing(c);if(gaps.length){toast('无法测试：还缺 '+gaps.join('、'));return}c.connection='connected';const related=connections.find(x=>x.target===id);if(related){related.status='模拟已连接';related.kind='ok';related.detail='配置完整 · 本地连接测试通过'}render();toast('模拟连接正常 · '+c.name+'（未发送请求）')}
+function fixConfig(id){const c=getConfig(id);if(!c)return;closeModal();currentView=c.kind==='source'?'sources':c.kind==='library'?'libraries':'storage';document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===currentView));render();openConfig(id);toast('已定位到 '+c.name+'，请补齐必填信息')}
+function openConnection(id){const c=connections.find(x=>x.id===id);if(!c)return;modalState={mode:'connection',id:id};openModal('管理连接与授权',c.name+' · 仅模拟状态','<div class="form-grid"><div class="form-field full"><label for="connection-account">授权账户标识</label><input id="connection-account" value="'+esc(c.detail)+'" placeholder="输入演示账户标识"></div><div class="form-field full"><label for="connection-secret">访问令牌或授权说明</label><input id="connection-secret" type="password" placeholder="只用于本地表单演示，不会发送"><small>不需要、也不应填写真实密码或令牌。</small></div></div><div class="form-feedback warn">当前状态：'+esc(c.status)+'。保存仅更新此页面的模拟连接状态，不改变平台真实授权。</div>','<span class="foot-note">账户授权与位置必填项分别检查</span><div class="actions"><button class="ghost" data-modal-close>取消</button><button class="primary" data-action="save-connection">保存模拟授权</button></div>')}
+function openNewAccount(){modalState={mode:'new-account'};openModal('新建平台账户','创建一条本地演示连接记录，再单独切换授权状态','<form id="account-form"><div class="form-grid"><div class="form-field"><label for="new-account-platform">平台类型 <span class="required">*</span></label><select id="new-account-platform"><option>Microsoft 账户</option><option>百度网盘账户</option><option>Notion 账户</option><option>自定义平台账户</option></select><small>平台名称只用于演示标记。</small></div><div class="form-field"><label for="new-account-name">账户名称 <span class="required">*</span></label><input id="new-account-name" placeholder="例如：我的工作账号"><small>用于区分同一平台的多个账号。</small></div><div class="form-field full"><label for="new-account-id">账户标识 <span class="required">*</span></label><input id="new-account-id" placeholder="例如：demo@example.com"><small>可填写演示邮箱或账号名，不要填写真实密码或令牌。</small></div></div><div id="account-feedback" class="form-feedback warn">新建后默认处于“待授权”，可以在列表中启用或停用模拟授权。</div></form>','<span class="foot-note">只增加本页数据 · 不访问任何平台</span><div class="actions"><button class="ghost" data-modal-close>取消</button><button class="primary" data-action="save-new-account">创建平台账户</button></div>')}
+function toggleConnection(id){const c=connections.find(x=>x.id===id);if(!c)return;const enabled=c.kind==='ok';c.kind=enabled?'off':'ok';c.status=enabled?'未授权':'模拟已授权';c.detail=enabled?'授权已停用 · 仅本地演示':(c.detail==='授权已停用 · 仅本地演示'?'授权已恢复 · 仅本地演示':c.detail);if(c.target){const target=getConfig(c.target);if(target)target.connection=enabled?'not_tested':'connected'}render();toast(c.name+' · '+(enabled?'已停用模拟授权':'已启用模拟授权'))}
+function saveNewAccount(){const platform=$('#new-account-platform').value;const name=$('#new-account-name').value.trim();const account=$('#new-account-id').value.trim();if(!name||!account){if(!name)$('#new-account-name').classList.add('invalid');if(!account)$('#new-account-id').classList.add('invalid');$('#account-feedback').className='form-feedback bad';$('#account-feedback').textContent='请填写账户名称和账户标识。';return}connections.push({id:'con-custom-'+(++sequence),name:platform+' · '+name,role:platform+'授权',detail:'账户标识：'+account,status:'待授权',kind:'warn',target:null});closeModal();render();toast('平台账户已创建 · 默认待授权 · 仅本地模拟')}
+function previewArticle(id){const a=articles.find(x=>x.id===id);if(!a)return;modalState={mode:'article',id:id};openModal('文章与处理回执',a.id+' · 本地模拟记录','<div class="preview-layout"><article class="preview-paper"><h3>'+esc(a.title)+'</h3><p>'+esc(a.desc)+'</p><p>文章先进行解析与去重，再进入现有分类、术语抽取与释义处理。内部分类“'+esc(a.category)+'”属于目标系统内部整理，不是第二个文章库目标。</p><blockquote>人工审核仍保留。只有审核后的文章才生成模拟文章库写入回执。</blockquote></article><aside class="preview-side"><h4>流转元数据</h4><dl><dt>来源位置</dt><dd>'+esc(a.source)+'</dd><dt>处理状态</dt><dd>'+esc(a.label)+'</dd><dt>主文章库</dt><dd>'+esc(a.target)+'</dd><dt>存储副本</dt><dd>'+esc(a.storage)+'</dd><dt>内部印章</dt><dd>'+esc(a.category)+'</dd><dt>路由规则</dt><dd>暂未启用</dd></dl></aside></div><div class="receipt">'+esc(a.detail)+' · 本条记录不对应任何真实平台写入。</div>','<span class="foot-note">来源 → 统一处理 → 唯一主库 → 可选单一存储</span><div class="actions"><button class="primary" data-modal-close>返回队列</button></div>',true)}
+function openImport(){if(!binding.sources.length){toast('工作台至少需要一个导入来源');navigate('workspace');return}previewSource=binding.sources[0];const opts=binding.sources.map(id=>'<option value="'+id+'">'+esc(nameOf(id))+'</option>').join('');modalState={mode:'import'};openModal('导入预览','先核对本次来源与目标快照，再进入统一处理','<div class="preview-select"><label for="preview-source">本次导入来源</label><select id="preview-source">'+opts+'</select></div><div class="preview-layout"><article class="preview-paper"><h3>把零散阅读，整理成可追溯的知识</h3><p>一篇示例文章正等待进入中转站。标题、正文、来源链接与已有注释将被读取，并按一期规则进行内容去重。</p><p>接着进入分类、术语与释义处理，人工审核后只写入当前全局默认文章库。</p><blockquote>内部分类：研学<br>一篇文章最多写入一个文章库目标。</blockquote></article><aside class="preview-side"><h4>本次目标快照</h4><dl><dt>来源</dt><dd id="preview-source-name">'+esc(nameOf(previewSource))+'</dd><dt>统一处理</dt><dd>解析 / 去重 / 分类 / 审核</dd><dt>唯一主库</dt><dd>'+esc(nameOf(binding.library))+'</dd><dt>存储</dt><dd>'+esc(binding.storage?nameOf(binding.storage):'未启用')+'</dd><dt>路由</dt><dd>未启用</dd></dl></aside></div><div class="form-feedback warn">确认后仅生成本地模拟记录。不会读取文件、调用模型或向外部平台写入。</div>','<span class="foot-note">有必填缺口时会先阻止导入</span><div class="actions"><button class="ghost" data-modal-close>取消</button><button class="primary" data-action="confirm-import">确认并模拟处理</button></div>',true)}
+function startImport(){
+ if(!binding.library){toast('必须选择一个全局默认文章库');closeModal();navigate('workspace');return}const sourceId=$('#preview-source').value;const selected=[getConfig(sourceId),getConfig(binding.library),getConfig(binding.storage)].filter(Boolean);const gaps=selected.filter(c=>!complete(c));if(gaps.length){closeModal();navigate('workspace');toast('导入已阻止：请先补全 '+gaps[0].name);setTimeout(()=>{const g=$('#binding-gaps');if(g)g.scrollIntoView({behavior:'smooth',block:'center'})},100);return}
+ const source=getConfig(sourceId),target=getConfig(binding.library),storage=binding.storage?getConfig(binding.storage):null;const a={id:'DOC-'+(++sequence),title:'把零散阅读，整理成可追溯的知识',desc:'一篇新进入统一处理流程的示例文章，保留来源、审核和目标回执。',source:source.name,category:'研学',units:'2,406 字',terms:'等待抽取',state:'processing',label:'已接收',detail:'0 / 5 · 已接收原始文章',target:target.name,storage:storage?storage.name:'未启用',progress:5};articles.unshift(a);closeModal();navigate('queue');toast('已生成本地模拟记录 '+a.id);
+ const steps=[['解析与去重','1 / 5 · 标题、正文与来源已解析',25],['分类与术语处理','2 / 5 · 内部分类：研学',48],['模拟人工审核','3 / 5 · 注释已确认',70],['唯一文章库写入','4 / 5 · 正在写入 '+target.name,86],['处理完成','5 / 5 · 模拟主库写入成功；'+(storage?'副本已记录':'未启用存储'),100]];let i=0;const tick=()=>{if(i>=steps.length){a.state='done';a.label='模拟已写入';a.terms='7 条已确认注释';a.progress=null;render();toast('模拟完成 · '+target.name+' · 仅一个主文章库');return}a.label=steps[i][0];a.detail=steps[i][1];a.progress=steps[i][2];i++;render();setTimeout(tick,650)};setTimeout(tick,650);
+}
+function writeArticle(id){const a=articles.find(x=>x.id===id);if(!a)return;const gaps=selectedConfigs().filter(c=>!complete(c));if(gaps.length){toast('当前绑定存在必填缺口：'+gaps[0].name);navigate('workspace');return}a.target=nameOf(binding.library);a.storage=binding.storage?nameOf(binding.storage):'未启用';a.state='done';a.label='模拟已写入';a.detail='审核通过 · 回执 '+a.id+'-DEMO';render();toast('模拟审核通过 · 已写入唯一主库 '+a.target)}
+function saveConnection(){const c=connections.find(x=>x.id===modalState.id);if(!c)return;const account=$('#connection-account').value.trim();if(!account){$('#connection-account').classList.add('invalid');toast('请填写演示授权账户标识');return}c.detail=account;c.status='模拟已授权';c.kind='ok';closeModal();render();toast('模拟授权状态已更新 · 未访问任何真实平台')}
+const v3Users=[{id:'admin',username:'admin',name:'管理员',role:'admin',roleLabel:'管理员'},{id:'u-alice',username:'linzhou',name:'林舟',role:'user',roleLabel:'普通用户'},{id:'u-bob',username:'zhouqing',name:'周青',role:'user',roleLabel:'普通用户'}];
+const v3AllConfigs=configs,v3AllConnections=connections,v3AllArticles=articles;
+let v3Session={user:null},v3AdminScope='all',v3Forbidden=null;
+function v3PathForView(view){if(!v3Session.user)return '/login';const paths={'admin-settings':'/admin/settings',users:'/admin/users',queue:'/',workspace:'/workspace',connections:'/connections',sources:'/locations/sources',libraries:'/locations/libraries',storage:'/locations/storage',forbidden:'/403'};return paths[view]||'/connections'}
+const v3UserById=id=>v3Users.find(x=>x.id===id);
+const v3IsAdmin=()=>v3Session.user&&v3Session.user.role==='admin';
+const v3ItemOwner=item=>item&&item.owner?item.owner:(v3Session.user&&v3Session.user.role==='user'?v3Session.user.id:'admin');
+function v3AssignOwners(){configs.forEach((c,i)=>{if(!c.owner)c.owner=i%3===0?'u-bob':'u-alice'});connections.forEach(c=>{if(!c.owner)c.owner=c.target?(getConfig(c.target)||{}).owner:'admin'});const articleOwners=['u-alice','admin','u-alice','u-bob'];articles.forEach((a,i)=>{if(!a.owner)a.owner=articleOwners[i]||'admin'})}
+function v3ScopeOwner(){return v3IsAdmin()?v3AdminScope:(v3Session.user?v3Session.user.id:null)}
+function v3Scoped(list){const owner=v3ScopeOwner();if(owner==='all')return list.slice();return list.filter(item=>v3ItemOwner(item)===owner)}
+function v3ScopedConfigs(kind){return v3Scoped(v3AllConfigs.filter(c=>c.kind===kind))}
+function v3ScopedConnections(){return v3Scoped(v3AllConnections)}
+function v3ScopedArticles(){return v3Scoped(v3AllArticles)}
+function v3SyncBinding(){if(!v3Session.user)return;const ownSources=v3ScopedConfigs('source'),ownLibraries=v3ScopedConfigs('library'),ownStorage=v3ScopedConfigs('storage');if(v3ScopeOwner()!=='all'){binding.sources=ownSources.length?[ownSources[0].id]:[];binding.library=ownLibraries.length?ownLibraries[0].id:null;binding.storage=ownStorage.length?ownStorage[0].id:null}}
+function v3ScopeControl(){if(!v3Session.user)return '';if(!v3IsAdmin())return '<div class="scope-panel"><div><strong>当前用户范围 · '+esc(v3Session.user.name)+'</strong><p>仅显示本人账户、连接、位置与文章队列。</p></div><span class="tag cyan">用户隔离已启用</span></div>';const options='<option value="all" '+(v3AdminScope==='all'?'selected':'')+'>全部用户 · 管理员视图</option>'+v3Users.filter(x=>x.role==='user').map(u=>'<option value="'+u.id+'" '+(v3AdminScope===u.id?'selected':'')+'>'+esc(u.name)+' · '+esc(u.username)+'</option>').join('');return '<div class="scope-panel"><div><strong>当前查看范围 · '+(v3AdminScope==='all'?'全部用户':esc((v3UserById(v3AdminScope)||{}).name||'用户'))+'</strong><p>管理员可切换用户管理账户、连接、位置与文章范围。</p></div><label class="sr-only" for="v3-scope">切换用户范围</label><select id="v3-scope" aria-label="切换用户范围">'+options+'</select></div>'}
+function v3AuthShell(){const user=v3Session.user;document.querySelectorAll('[data-admin-only]').forEach(el=>{el.hidden=!v3IsAdmin()});const chip=$('#current-user'),logout=document.querySelector('.logout-button'),gate=$('#auth-gate');if(user){chip.textContent='当前用户：'+user.name+' · '+user.roleLabel;chip.hidden=false;logout.hidden=false;gate.hidden=true}else{chip.hidden=true;logout.hidden=true;gate.hidden=false}}
+function v3Login(id){const user=v3UserById(id);if(!user)return;v3Session.user=user;v3AdminScope='all';v3Forbidden=null;v3AssignOwners();v3SyncBinding();currentView=user.role==='admin'?'admin-settings':'queue';v3AuthShell();render();toast('已模拟登录 · '+user.name+' · '+(user.role==='admin'?'默认进入 /admin/settings':'默认进入文章队列首页 /'))}
+function v3Logout(){v3Session.user=null;v3Forbidden=null;currentView='connections';v3AuthShell();render()}
+function v3ShowForbidden(path,reason){v3Forbidden={path:path,reason:reason||'当前角色没有访问权限'};currentView='forbidden';render();window.scrollTo({top:0,behavior:'smooth'})}
+function v3CanAccess(item){return !!item&&(v3IsAdmin()||v3ItemOwner(item)===v3Session.user.id)}
+v3AssignOwners();
+function v3ViewAdminSettings(){return intro('模型与提示词','管理员登录后默认进入 /admin/settings 风格首页。这里展示全局运行配置，普通用户没有入口。','<button class="secondary" data-view="connections">账户与连接中心</button><button class="primary" data-view="users">用户管理</button>')+panel('模型连接','全局 Provider、模型与授权状态。此处为只读演示快照。','<div class="form-grid"><div class="form-field"><label>Provider</label><input value="演示 Provider" disabled></div><div class="form-field"><label>Base URL</label><input value="仅本地模拟，不发送请求" disabled></div><div class="form-field"><label>分类模型</label><input value="classify-demo" disabled></div><div class="form-field"><label>抽词与释义模型</label><input value="explain-demo" disabled></div><div class="form-field full"><label>API Key</label><input value="已隐藏 · 不保存真实密钥" disabled></div></div><div class="form-feedback ok">管理员后台入口已开放。普通用户访问 /admin/settings 或 /admin/users 时会返回 403。</div>')+'<div class="admin-setting-grid">'+panel('候选词提示词','TERM EXTRACTION · 运行时模板状态','<div class="form-field"><label>系统提示词</label><textarea rows="5" disabled>从文章正文中提取候选术语，并保留来源语境。</textarea></div><div class="form-field"><label>业务模板</label><textarea rows="5" disabled>输出待审核术语，沿用一期术语抽取和人工确认流程。</textarea></div>')+panel('释义提示词','EXPLANATION · 运行时模板状态','<div class="form-field"><label>系统提示词</label><textarea rows="5" disabled>为已确认术语生成可审核的简明释义。</textarea></div><div class="form-field"><label>业务模板</label><textarea rows="5" disabled>保留文章来源与上下文，不改变唯一文章库写入约束。</textarea></div>')+'</div>'+panel('后台访问边界','用户、账户连接与文章内容都按角色和用户范围隔离。','<div class="scope-panel"><div><strong>当前后台角色 · 管理员</strong><p>可查看全部用户，也可在连接中心和文章队列切换用户范围。</p></div><span class="tag cyan">ADMIN / RUNTIME CONFIG</span></div>')}
+function v3ViewAdminUsers(){const cards=v3Users.map(u=>'<article class="user-card '+(v3AdminScope===u.id?'active':'')+'"><strong>'+esc(u.name)+' · '+esc(u.username)+'</strong><small>'+esc(u.roleLabel)+' · 文章、连接和位置独立隔离</small><span class="tag '+(u.role==='admin'?'red':'cyan')+'">'+esc(u.roleLabel)+'</span>'+(u.role==='user'?'<button class="secondary compact" data-switch-scope="'+u.id+'">查看此用户范围</button>':'<button class="ghost compact" data-view="admin-settings">返回系统后台</button>')+'</article>').join('');return intro('用户管理','管理员可以查看演示账户并切换账户、连接、位置和文章范围。普通用户没有 /admin/users 菜单。','<button class="secondary" data-view="admin-settings">系统后台</button><button class="primary" data-view="connections">连接中心</button>')+panel('演示用户','用户内容按用户隔离，切换范围只影响本页模拟查看。','<div class="user-card-grid">'+cards+'</div>')+panel('角色边界','管理员拥有后台与范围切换权限，普通用户可从菜单进入自己的工作台与文章队列，登录默认进入文章队列首页 /。','<div class="form-feedback warn">普通用户直接访问 /admin/users 会看到 403，并保留返回文章队列动作。</div>')}
+function v3ViewForbidden(){const state=v3Forbidden||{path:'/admin/settings',reason:'当前角色没有访问权限'};return intro('403 · 无权访问','请求已被本地权限层拦截。页面不读取外部服务，也不会改变当前用户数据。','<button class="primary" data-view="queue">返回文章队列</button>')+panel('访问被拦截','权限演示状态','<div class="forbidden-box"><span class="http-status">403</span><h3>当前角色不能访问此地址</h3><p>'+esc(state.reason)+'</p><dl class="forbidden-meta"><dt>请求地址</dt><dd>'+esc(state.path)+'</dd><dt>当前用户</dt><dd>'+esc(v3Session.user?v3Session.user.name:'未登录')+'</dd><dt>当前角色</dt><dd>'+esc(v3Session.user?v3Session.user.roleLabel:'未登录')+'</dd><dt>数据范围</dt><dd>仅允许访问本人账户、连接、位置和文章</dd></dl><div class="actions"><button class="primary" data-view="queue">返回我的文章队列</button><button class="ghost" data-view="workspace">返回我的工作台</button></div></div>')}
+function v3AccessDemo(){if(v3IsAdmin())return '<div class="scope-panel"><div><strong>管理员范围切换</strong><p>可在本页的当前查看范围中切换全部用户或某个普通用户。</p></div><button class="secondary compact" data-view="users">打开用户管理</button></div>';return '<div class="compat-grid"><div class="compat-item"><strong>越权拦截演示</strong><p>普通用户尝试进入系统管理后台。</p><button class="ghost compact" data-demo-forbidden="/admin/settings">演示 403 · /admin/settings</button></div><div class="compat-item"><strong>用户管理拦截</strong><p>普通用户没有管理员用户列表权限。</p><button class="ghost compact" data-demo-forbidden="/admin/users">演示 403 · /admin/users</button></div><div class="compat-item"><strong>他人连接拦截</strong><p>仅允许查看当前用户的账户连接。</p><button class="ghost compact" data-demo-other-connection="con-llm">尝试查看他人连接</button></div><div class="compat-item"><strong>他人文章拦截</strong><p>文章详情按用户范围校验。</p><button class="ghost compact" data-demo-other-article="DOC-1023">尝试查看他人文章</button></div></div>'}
+const v3BaseViewConnections=viewConnections,v3BaseViewPositions=viewPositions,v3BaseViewWorkspace=viewWorkspace,v3BaseViewQueue=viewQueue;
+function v3WithScope(fn){const old={configs:configs,connections:connections,articles:articles};configs=v3ScopedConfigs('source').concat(v3ScopedConfigs('library'),v3ScopedConfigs('storage'));connections=v3ScopedConnections();articles=v3ScopedArticles();try{return fn()}finally{configs=old.configs;connections=old.connections;articles=old.articles}}
+viewConnections=function(){return v3WithScope(()=>v3BaseViewConnections()).replace('<div class="stats">',v3ScopeControl()+'<div class="stats">')+v3AccessDemo()}
+viewPositions=function(kind){return v3WithScope(()=>v3BaseViewPositions(kind)).replace('<section class="panel workspace-card">',v3ScopeControl()+'<section class="panel workspace-card">')}
+viewWorkspace=function(){return v3WithScope(()=>v3BaseViewWorkspace()).replace('<div class="binding-summary">',v3ScopeControl()+'<div class="binding-summary">')+'<div class="scope-panel"><div><strong>文章流入口</strong><p>查看当前用户的处理进度与文章详情。</p></div><button class="primary" data-view="queue">进入文章队列 →</button></div>'+v3AccessDemo()}
+viewQueue=function(){return v3WithScope(()=>v3BaseViewQueue()).replace('<div class="flow">',v3ScopeControl()+'<div class="flow">')}
+function v3UpdateNav(){document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===currentView))}
+function v3UpdateScopeCounts(){const source=v3ScopedConfigs('source').length,library=v3ScopedConfigs('library').length,storage=v3ScopedConfigs('storage').length,queue=v3ScopedArticles().length;const values={"side-source-count":source,"side-library-count":library,"side-storage-count":storage,"side-queue-count":queue};Object.keys(values).forEach(id=>{const el=document.getElementById(id);if(el)el.textContent=values[id]})}
+const v3BaseRender=render,v3BasePreviewArticle=previewArticle;
+render=function(){document.body.dataset.demoPath=v3PathForView(currentView);v3AuthShell();if(!v3Session.user){v3BaseRender();return}if(currentView==='admin-settings'||currentView==='users'||currentView==='forbidden'){const titles={'admin-settings':'系统管理后台',users:'用户管理',forbidden:'403 · 无权访问'};$('#breadcrumb-current').textContent=titles[currentView];const body=currentView==='admin-settings'?v3ViewAdminSettings():currentView==='users'?v3ViewAdminUsers():v3ViewForbidden();$('#view-root').innerHTML='<div class="view">'+body+'</div>';v3UpdateScopeCounts();v3UpdateNav();return}v3WithScope(()=>v3BaseRender());v3UpdateNav()}
+navigate=function(view){if(!v3Session.user){v3AuthShell();return}if((view==='admin-settings'||view==='users')&&!v3IsAdmin()){v3ShowForbidden('/admin/'+(view==='users'?'users':'settings'),'普通用户角色仅可访问自己的工作台与文章队列');return}currentView=view;render();window.scrollTo({top:0,behavior:'smooth'})}
+previewArticle=function(id){const article=v3AllArticles.find(x=>x.id===id);if(article&&!v3CanAccess(article)){v3ShowForbidden('/articles/'+id,'该文章属于其他用户，当前用户范围不能查看');return}return v3BasePreviewArticle(id)}
+function v3SwitchScope(id){if(!v3IsAdmin())return;v3AdminScope=id;v3SyncBinding();currentView='connections';render();toast('已切换查看范围 · '+(id==='all'?'全部用户':((v3UserById(id)||{}).name||'用户')))}
+function v3AttemptOtherConnection(id){const item=id?v3AllConnections.find(x=>x.id===id):v3AllConnections.find(x=>!v3CanAccess(x));if(item)v3ShowForbidden('/connections/'+item.id,'该连接属于其他用户，当前用户不能查看授权或位置配置');else toast('当前演示没有找到其他用户连接')}
+function v3AttemptOtherArticle(id){const item=id?v3AllArticles.find(x=>x.id===id):v3AllArticles.find(x=>!v3CanAccess(x));if(item)v3ShowForbidden('/articles/'+item.id,'该文章属于其他用户，当前用户不能打开详情或处理回执');else toast('当前演示没有找到其他用户文章')}
+const v3BaseSaveConfig=saveConfig,v3BaseSaveNewAccount=saveNewAccount,v3BaseStartImport=startImport;
+saveConfig=function(){const before=v3AllConfigs.length;v3BaseSaveConfig();if(v3AllConfigs.length>before&&v3Session.user){v3AllConfigs[v3AllConfigs.length-1].owner=v3Session.user.id;render()}}
+saveNewAccount=function(){const before=v3AllConnections.length;v3BaseSaveNewAccount();if(v3AllConnections.length>before&&v3Session.user){v3AllConnections[v3AllConnections.length-1].owner=v3Session.user.id;render()}}
+startImport=function(){const before=v3AllArticles.length;v3BaseStartImport();if(v3AllArticles.length>before&&v3Session.user){v3AllArticles[0].owner=v3Session.user.id;render()}}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.loginUser){e.preventDefault();e.stopImmediatePropagation();v3Login(b.dataset.loginUser);return}if(b.dataset.action==='logout'){e.preventDefault();e.stopImmediatePropagation();v3Logout();return}if(b.dataset.switchScope){e.preventDefault();e.stopImmediatePropagation();v3SwitchScope(b.dataset.switchScope);return}if(b.dataset.demoForbidden){e.preventDefault();e.stopImmediatePropagation();v3ShowForbidden(b.dataset.demoForbidden,'普通用户角色不能访问管理员后台地址');return}if(b.dataset.demoOtherConnection){e.preventDefault();e.stopImmediatePropagation();v3AttemptOtherConnection(b.dataset.demoOtherConnection);return}if(b.dataset.demoOtherArticle){e.preventDefault();e.stopImmediatePropagation();v3AttemptOtherArticle(b.dataset.demoOtherArticle);return}const resourceId=b.dataset.previewArticle||b.dataset.writeArticle||b.dataset.connection||b.dataset.toggleConnection||b.dataset.testConnection||b.dataset.testConfig||b.dataset.edit||b.dataset.fix||b.dataset.duplicate;if(resourceId){const item=b.dataset.previewArticle||b.dataset.writeArticle?v3AllArticles.find(x=>x.id===resourceId):(b.dataset.connection||b.dataset.toggleConnection||b.dataset.testConnection?v3AllConnections.find(x=>x.id===resourceId):v3AllConfigs.find(x=>x.id===resourceId));if(item&&!v3CanAccess(item)){e.preventDefault();e.stopImmediatePropagation();v3ShowForbidden((b.dataset.previewArticle||b.dataset.writeArticle?'/articles/':'/locations/')+resourceId,'当前用户范围不能访问其他用户的连接、位置或文章');return}}
+},true);
+document.addEventListener('change',e=>{if(e.target.id==='v3-scope'){e.preventDefault();e.stopImmediatePropagation();v3SwitchScope(e.target.value)}},true);
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.view){navigate(b.dataset.view);return}
+ if(b.hasAttribute('data-modal-close')||b.id==='modal-close'){closeModal();return}
+ if(b.dataset.edit){openConfig(b.dataset.edit);return}
+ if(b.dataset.fix){fixConfig(b.dataset.fix);return}
+ if(b.dataset.createKind){openConfig(null,b.dataset.createKind);return}
+ if(b.dataset.createType){openConfig(null,b.dataset.kind,b.dataset.createType);return}
+ if(b.dataset.duplicate){const c=getConfig(b.dataset.duplicate);openConfig(null,c.kind,c.type);return}
+ if(b.dataset.testConfig){testConfig(b.dataset.testConfig);return}
+ if(b.dataset.toggleConnection){toggleConnection(b.dataset.toggleConnection);return}
+ if(b.dataset.connection){openConnection(b.dataset.connection);return}
+ if(b.dataset.testConnection){const c=connections.find(x=>x.id===b.dataset.testConnection);toast(c.name+' · '+(c.kind==='ok'?'模拟连接正常':'尚未完成模拟授权'));return}
+ if(b.dataset.previewArticle){previewArticle(b.dataset.previewArticle);return}
+ if(b.dataset.writeArticle){writeArticle(b.dataset.writeArticle);return}
+ const action=b.dataset.action;
+ if(action==='open-preview')openImport();
+ if(action==='save-config')saveConfig();
+ if(action==='modal-test-config'){const id=modalState&&modalState.id;if(id)testConfig(id);if(modalState&&modalState.mode==='config')$('#config-feedback').textContent='测试前先保存当前修改；完整配置的测试结果会显示在位置卡片。'}
+ if(action==='save-connection')saveConnection();
+ if(action==='new-account')openNewAccount();
+ if(action==='save-new-account')saveNewAccount();
+ if(action==='confirm-import')startImport();
+ if(action==='save-binding'){const gaps=selectedConfigs().filter(c=>!complete(c));toast(gaps.length?'编排草稿已保存（本页内），仍有 '+gaps.length+' 个位置待补全':'当前编排已保存到本页，可开始模拟导入')}
+ if(action==='account-profile')openModal('本地账户资料','账户与外部连接分开管理','<div class="account-card"><span class="avatar">管</span><div><h3>本地管理员 · admin</h3><p>账户状态：启用<br>角色：本地配置与文章管理<br>数据范围：演示文章、位置配置和模拟回执</p><div class="account-meta"><span class="tag cyan">账户管理入口</span><span class="tag">不存储真实密码</span></div></div></div>','<span class="foot-note">一期账户隔离语义保留</span><button class="primary" data-modal-close>知道了</button>');
+ if(action==='simulate-duplicate')toast('去重命中：正文 Hash 与来源相同，沿用 DOC-1023，不新增主记录，不再次写入文章库');
+});
+document.addEventListener('change',e=>{
+ const t=e.target;
+ if(t.dataset.filter){filters[t.dataset.filter]=t.value;render();return}
+ if(t.id==='config-type'){openConfig(null,modalState.kind,t.value);return}
+ if(t.dataset.bindSource){if(t.checked){if(!binding.sources.includes(t.dataset.bindSource))binding.sources.push(t.dataset.bindSource)}else if(binding.sources.length===1){t.checked=true;toast('工作台至少保留一个导入来源');return}else binding.sources=binding.sources.filter(x=>x!==t.dataset.bindSource);render();toast('来源绑定已更新 · 共 '+binding.sources.length+' 个');return}
+ if(t.hasAttribute('data-bind-library')){binding.library=t.dataset.bindLibrary;render();toast('全局默认文章库已替换 · 始终只有一个');return}
+ if(t.hasAttribute('data-bind-storage')){binding.storage=t.dataset.bindStorage||null;render();toast(binding.storage?'存储已单选为 '+nameOf(binding.storage):'已选择不使用存储，主文章库流程仍可完成');return}
+ if(t.id==='preview-source'){previewSource=t.value;$('#preview-source-name').textContent=nameOf(previewSource)}
+});
+document.addEventListener('input',e=>{if(e.target.dataset.search){searches[e.target.dataset.search]=e.target.value;render();const input=document.querySelector('[data-search="'+e.target.dataset.search+'"]');if(input){input.focus();input.setSelectionRange(input.value.length,input.value.length)}}if(e.target.classList.contains('invalid'))e.target.classList.remove('invalid')});
+$('#modal').addEventListener('click',e=>{if(e.target.id==='modal')closeModal()});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#modal').classList.contains('show'))closeModal()});
+render();
+})();
+</script>
+</body>
+</html>

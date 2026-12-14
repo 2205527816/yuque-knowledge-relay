@@ -87,22 +87,18 @@ func withStub(t *testing.T, stub *pipeStub) {
 	t.Cleanup(func() { clientsFor = old; yuqueB.reset() })
 }
 
-func TestCreateDocWritesIDAndTOC(t *testing.T) {
+func TestExplicitWriteSetsIDAndTOC(t *testing.T) {
 	db := testDB(t)
 	body := "机器学习很重要。"
 	id := seedDoc(t, db, body)
 	stub := &pipeStub{remote: RemoteDoc{ID: 100, Format: "markdown", Body: &body}}
 	withStub(t, stub)
 
-	docID, err := createDoc(db, testConfig(), id)
-	if err != nil {
+	if _, err := writeBack(db, testConfig(), id, nil, false); err != nil {
 		t.Fatal(err)
 	}
-	if docID != 100 {
-		t.Fatalf("doc id %d", docID)
-	}
 	doc, _ := getDocument(db, id)
-	if !doc.YuqueDocID.Valid || doc.YuqueDocID.Int64 != 100 || doc.Status != "created" {
+	if !doc.YuqueDocID.Valid || doc.YuqueDocID.Int64 != 100 || doc.Status != "written" {
 		t.Fatalf("数据库状态不对: %+v", doc)
 	}
 	if stub.created != 1 || stub.prepended != 1 {
@@ -128,7 +124,7 @@ func TestWriteBackCreatesAnnotatedDocOnFirstWrite(t *testing.T) {
 func TestWriteBackRecreatesDeletedRemoteDoc(t *testing.T) {
 	db := testDB(t)
 	id := seedDoc(t, db, "机器学习很重要。")
-	db.Exec("UPDATE documents SET yuque_doc_id=100, yuque_body_hash=? WHERE id=?", contentHash("原始正文"), id)
+	db.Exec("UPDATE documents SET yuque_doc_id=100, yuque_library_id=1, yuque_body_hash=? WHERE id=?", contentHash("原始正文"), id)
 	stub := &pipeStub{getErr: &YuqueError{`404 {"status":404,"message":"Not Found"}`}}
 	withStub(t, stub)
 
@@ -144,7 +140,7 @@ func TestWriteBackRecreatesDeletedRemoteDoc(t *testing.T) {
 func TestWriteBackDetectsRemoteEdit(t *testing.T) {
 	db := testDB(t)
 	id := seedDoc(t, db, "机器学习很重要。")
-	db.Exec("UPDATE documents SET yuque_doc_id=100, yuque_body_hash=? WHERE id=?", contentHash("原始正文"), id)
+	db.Exec("UPDATE documents SET yuque_doc_id=100, yuque_library_id=1, yuque_body_hash=? WHERE id=?", contentHash("原始正文"), id)
 	changed := "用户改过的正文"
 	stub := &pipeStub{remote: RemoteDoc{ID: 100, Format: "markdown", Body: &changed}}
 	withStub(t, stub)
@@ -163,18 +159,22 @@ func TestWriteBackDetectsRemoteEdit(t *testing.T) {
 	}
 }
 
-func TestWriteBackCookieModeSkipsBodyCheck(t *testing.T) {
+func TestWriteBackRequiresConfirmationWhenBodyIsUnavailable(t *testing.T) {
 	db := testDB(t)
 	id := seedDoc(t, db, "机器学习很重要。")
-	db.Exec("UPDATE documents SET yuque_doc_id=100, yuque_body_hash=? WHERE id=?", contentHash("完全不同的正文"), id)
+	db.Exec("UPDATE documents SET yuque_doc_id=100, yuque_library_id=1, yuque_body_hash=? WHERE id=?", contentHash("完全不同的正文"), id)
 	stub := &pipeStub{remote: RemoteDoc{ID: 100, Format: "markdown", Body: nil}}
 	withStub(t, stub)
-	if _, err := writeBack(db, testConfig(), id, []Annotation{{Term: "机器学习", Explanation: "x"}}, false); err != nil {
-		t.Fatalf("cookie 模式不应报冲突: %v", err)
+	anns := []Annotation{{Term: "机器学习", Explanation: "释义"}}
+	if _, err := writeBack(db, testConfig(), id, anns, false); err == nil || err.Error() != remoteConflictUnverified || stub.updated != "" {
+		t.Fatalf("缺少语雀正文时应等待确认，得到 %v", err)
+	}
+	if _, err := writeBack(db, testConfig(), id, anns, true); err != nil || stub.updated == "" {
+		t.Fatalf("人工确认后写回失败: %v", err)
 	}
 }
 
-func TestCreateDocSoftlyTripsBreaker(t *testing.T) {
+func TestExplicitWriteTripsBreaker(t *testing.T) {
 	db := testDB(t)
 	id := seedDoc(t, db, "机器学习很重要。")
 	yuqueB.reset()
@@ -183,16 +183,15 @@ func TestCreateDocSoftlyTripsBreaker(t *testing.T) {
 	clientsFor = func(Config) YuqueClient { return breakerGuard{inner: stub} }
 	t.Cleanup(func() { clientsFor = oldClients; yuqueB.reset() })
 
-	note := createDocSoftly(db, testConfig(), id)
-	if !strings.Contains(note, "限流") {
-		t.Fatalf("应提示限流: %s", note)
+	if _, err := writeBack(db, testConfig(), id, nil, false); err == nil || !strings.Contains(err.Error(), "429") {
+		t.Fatal(err)
 	}
 	if !yuqueB.blocked() {
 		t.Fatal("应按 429 熔断")
 	}
 	before := stub.created
-	if note2 := createDocSoftly(db, testConfig(), id); !strings.Contains(note2, "限流") {
-		t.Fatalf("熔断期内也应提示: %s", note2)
+	if _, err := writeBack(db, testConfig(), id, nil, false); err == nil || !strings.Contains(err.Error(), "限流") {
+		t.Fatal(err)
 	}
 	if stub.created != before {
 		t.Fatal("熔断期内不应再调语雀")

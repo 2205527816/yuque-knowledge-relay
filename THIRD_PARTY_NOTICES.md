@@ -12,6 +12,10 @@
 
 使用的目的是让界面在缺少中文字体的环境里也能正常显示。因为体积较大（约 17 MB），如果不需要，可以删除该文件并移除 `app/static/style.css` 中的 `@font-face` 规则。
 
+## 公式排版
+
+[KaTeX 0.19.1](https://github.com/KaTeX/KaTeX) 用于浏览器中的公式预览。前端随包加载压缩脚本，保留上游 [MIT 许可](app/static/vendor/katex-0.19.1/LICENSE)。
+
 ## Go 依赖
 
 直接依赖：

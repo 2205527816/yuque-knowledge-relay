@@ -26,12 +26,14 @@ CREATE TABLE IF NOT EXISTS documents (
     author TEXT,
     published_at TEXT,
     raw_md TEXT NOT NULL,
+    formula_state TEXT NOT NULL DEFAULT '',
     content_hash TEXT NOT NULL,
     units INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'imported',
     library_id INTEGER REFERENCES libraries(id),
     scores_json TEXT,
     yuque_doc_id INTEGER,
+    yuque_library_id INTEGER REFERENCES libraries(id),
     yuque_body_hash TEXT,
     error TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -58,6 +60,16 @@ CREATE TABLE IF NOT EXISTS terms (
     selected INTEGER NOT NULL DEFAULT 1,
     manual INTEGER NOT NULL DEFAULT 0,
     UNIQUE (document_id, term)
+);
+CREATE TABLE IF NOT EXISTS term_extensions (
+    term_id INTEGER NOT NULL REFERENCES terms(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    word TEXT NOT NULL,
+    source_word TEXT NOT NULL,
+    explanation TEXT NOT NULL,
+    selected INTEGER NOT NULL,
+    PRIMARY KEY(term_id, position),
+    UNIQUE(term_id, word)
 );
 CREATE TABLE IF NOT EXISTS glossary (
     owner_id INTEGER NOT NULL DEFAULT 0,
@@ -97,6 +109,14 @@ CREATE TABLE IF NOT EXISTS pending_writes (
     force INTEGER NOT NULL DEFAULT 0,
     attempts INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS term_supplements (
+    document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    status TEXT NOT NULL CHECK (status IN ('queued','done','failed')),
+    revision TEXT NOT NULL,
+    queued_at TEXT NOT NULL,
+    tail_position INTEGER NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS batches (
     id INTEGER PRIMARY KEY,
@@ -163,6 +183,7 @@ func initDB(db *sql.DB) error {
 		return err
 	}
 	for _, query := range []string{
+		"UPDATE documents SET yuque_library_id=library_id WHERE yuque_doc_id IS NOT NULL AND yuque_library_id IS NULL AND library_id IS NOT NULL",
 		"CREATE INDEX IF NOT EXISTS idx_documents_owner_retention ON documents(owner_id, retention_status, id)",
 		"CREATE INDEX IF NOT EXISTS idx_documents_owner_batch ON documents(owner_id, batch_id)",
 		"CREATE INDEX IF NOT EXISTS idx_documents_owner_source ON documents(owner_id, source_url)",
@@ -177,7 +198,46 @@ func initDB(db *sql.DB) error {
 	return err
 }
 
+func bootstrapLibraries(db *sql.DB, config Config) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var populated bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM libraries)").Scan(&populated); err != nil || populated {
+		return err
+	}
+	for _, library := range config.Libraries {
+		if library.Name == "" || strings.ContainsAny(library.Name, "/\\") {
+			return fmt.Errorf("知识库名称无效: %q", library.Name)
+		}
+		if library.Multiplier == 0 {
+			library.Multiplier = 1
+		}
+		if _, err := tx.Exec("INSERT INTO libraries (name, yuque_namespace, yuque_slug, multiplier) VALUES (?, ?, ?, ?)",
+			library.Name, library.Namespace, library.Slug, library.Multiplier); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func addLegacyColumns(db *sql.DB) error {
+	ext, err := tableColumns(db, "term_extensions")
+	if err != nil {
+		return err
+	}
+	if !ext["origin"] {
+		if _, err = db.Exec("ALTER TABLE term_extensions ADD COLUMN origin TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+	}
+	if !ext["edited"] {
+		if _, err = db.Exec("ALTER TABLE term_extensions ADD COLUMN edited INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return err
+		}
+	}
 	cols, err := tableColumns(db, "documents")
 	if err != nil {
 		return err
@@ -192,6 +252,8 @@ func addLegacyColumns(db *sql.DB) error {
 		{"stage", "stage TEXT"},
 		{"stage_detail", "stage_detail TEXT"},
 		{"stage_pct", "stage_pct INTEGER"},
+		{"formula_state", "formula_state TEXT NOT NULL DEFAULT ''"},
+		{"yuque_library_id", "yuque_library_id INTEGER REFERENCES libraries(id)"},
 	} {
 		if !cols[c.name] {
 			if _, err := db.Exec(fmt.Sprintf("ALTER TABLE documents ADD COLUMN %s", c.ddl)); err != nil {
@@ -218,7 +280,36 @@ func addLegacyColumns(db *sql.DB) error {
 			return err
 		}
 	}
+	termCols, err := tableColumns(db, "terms")
+	if err != nil {
+		return err
+	}
+	if !termCols["revision"] {
+		if _, err := db.Exec("ALTER TABLE terms ADD COLUMN revision INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return err
+		}
+	}
+	for column, kind := range map[string]string{"explanation_edited": "INTEGER", "selection_edited": "INTEGER", "updated_at": "TEXT"} {
+		if !termCols[column] {
+			if _, err := db.Exec("ALTER TABLE terms ADD COLUMN " + column + " " + kind); err != nil {
+				return err
+			}
+		}
+	}
 	pendingCols, err := tableColumns(db, "pending_writes")
+	if err != nil {
+		return err
+	}
+	if !pendingCols["confirmed_target"] {
+		if _, err := db.Exec("ALTER TABLE pending_writes ADD COLUMN confirmed_target TEXT"); err != nil {
+			return err
+		}
+	}
+	if !pendingCols["annotations"] {
+		if _, err := db.Exec("ALTER TABLE pending_writes ADD COLUMN annotations TEXT"); err != nil {
+			return err
+		}
+	}
 	if err == nil && len(pendingCols) > 0 && !pendingCols["attempts"] {
 		_, _ = db.Exec("ALTER TABLE pending_writes ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
 	}
@@ -259,12 +350,14 @@ func rebuildDocuments(db *sql.DB) error {
 		author TEXT,
 		published_at TEXT,
 		raw_md TEXT NOT NULL,
+		formula_state TEXT NOT NULL DEFAULT '',
 		content_hash TEXT NOT NULL,
 		units INTEGER NOT NULL,
 		status TEXT NOT NULL DEFAULT 'imported',
 		library_id INTEGER REFERENCES libraries(id),
 		scores_json TEXT,
 		yuque_doc_id INTEGER,
+		yuque_library_id INTEGER REFERENCES libraries(id),
 		yuque_body_hash TEXT,
 		error TEXT,
 		created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -283,11 +376,11 @@ func rebuildDocuments(db *sql.DB) error {
 		return err
 	}
 	_, err := db.Exec(`INSERT INTO documents_new
-		(id, owner_id, source_url, title, author, published_at, raw_md, content_hash, units, status,
-		 library_id, scores_json, yuque_doc_id, yuque_body_hash, error, created_at, retention_status,
+		(id, owner_id, source_url, title, author, published_at, raw_md, formula_state, content_hash, units, status,
+		 library_id, scores_json, yuque_doc_id, yuque_library_id, yuque_body_hash, error, created_at, retention_status,
 		 archived_at, deleted_at, deadline_at, batch_id, stage, stage_detail, stage_pct)
-		SELECT id, owner_id, source_url, title, author, published_at, raw_md, content_hash, units, status,
-		 library_id, scores_json, yuque_doc_id, yuque_body_hash, error, created_at, retention_status,
+		SELECT id, owner_id, source_url, title, author, published_at, raw_md, formula_state, content_hash, units, status,
+		 library_id, scores_json, yuque_doc_id, yuque_library_id, yuque_body_hash, error, created_at, retention_status,
 		 archived_at, deleted_at, deadline_at, batch_id, stage, stage_detail, stage_pct FROM documents`)
 	if err != nil {
 		return err

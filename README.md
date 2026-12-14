@@ -2,9 +2,13 @@
 
 把网页文章自动归类到你自己的语雀知识库，并为其中值得解释的名词生成注释草稿；人工确认后，按固定排版规则写回语雀。
 
-一句话概括流程：**导入文章 → AI 判断属于哪个库 → 在语雀建档 → 抽取候选注释词 → 联网查释义 → 人工审核勾选 → 写回语雀**。
+**导入 → 本地分类与公式核对 → 生成注释 → 人工审核 → 点击写回 → 后台写入语雀**
 
-> 版本：v1.0.0　许可证：MIT　语言：Go 1.27
+> **v1.1.0** · 2026-12-14 · MIT · Go 1.27
+>
+> [更新记录与升级注意事项](CHANGELOG.md) · [二期设计与后续计划](docs/PHASE2.md) · [验收记录](docs/VERIFICATION.md) · [工作台离线演示](docs/phase2-demo-v3.html)
+
+导入、重试和改分类只修改本地记录。点「写回语雀」才会提交外部写入任务。旧库的文档会保留。升级前请先备份数据库、配置和分类档案，更新后重新加载审核页。
 
 ---
 
@@ -40,19 +44,21 @@ flowchart TD
     B --> C{按原文链接或<br/>正文哈希判重}
     C -->|已存在| Z[跳过，不重复建档]
     C -->|新文章| D[写入本地库，状态 imported]
-    D --> E[AI 对每个候选库打分]
-    E --> F{最高分 ≥ 阈值<br/>且唯一?}
-    F -->|否| G[进入待定库<br/>状态 pending_class]
-    F -->|是| H[在目标语雀库建档<br/>状态 created]
-    H --> I[按字数公式算注释词数量]
-    I --> J[AI 抽候选词 → 过滤不可注词]
-    J --> K[逐词查释义<br/>本地缓存 → 百科/Bing → 模型综合]
-    K --> L[词条全部就绪后一次性入库<br/>状态 terms_ready]
-    L --> M[网页审核：勾选、改释义、加词、改分类]
-    M --> N[渲染排版<br/>加粗斜体 + 段后引用]
-    N --> O{远端正文<br/>被改过?}
-    O -->|是| P[暂停并提示，需人工确认强制覆盖]
-    O -->|否| Q[写入语雀 + 兜底加入目录<br/>状态 written]
+    D --> E{公式可核对？}
+    E -->|否| F[公式待核对，暂停审核与写回]
+    E -->|是| G[先判中类，再选库，低置信度留待归类]
+    G --> H[抽取候选词，直查释义或由模型生成]
+    H --> I[本地审核与草稿保存]
+    I -->|倍增| J[后台追加候选词，完成后排至队尾]
+    J --> I
+    I -->|点击写回| K[固定目标与勾选内容，后台处理]
+    K --> L{目标文档是否存在？}
+    L -->|否| M[用审核后的完整正文建档]
+    L -->|是| N{远端正文可安全更新？}
+    N -->|否| O[暂停并提示人工核对]
+    N -->|是| P[复用文档并按需更新]
+    M --> Q[回读并记录结果，有新草稿时保留待审]
+    P --> Q
 ```
 
 更细的字段、状态机与分支见 [docs/PIPELINE.md](docs/PIPELINE.md)。
@@ -60,6 +66,8 @@ flowchart TD
 ---
 
 ## 主要界面
+
+下列截图展示早期界面。新版审核操作和升级差异见[更新记录](CHANGELOG.md)。
 
 ### 文章队列
 
@@ -94,7 +102,7 @@ flowchart TD
 ### 2. 取代码与编译
 
 ```bash
-git clone https://github.com/<你的账号>/yuque-knowledge-relay.git
+git clone https://github.com/2205527816/yuque-knowledge-relay.git
 cd yuque-knowledge-relay/goapp
 go build -o ../knowledge-relay .
 ```
@@ -103,37 +111,15 @@ go build -o ../knowledge-relay .
 
 ### 3. 放配置
 
-在项目根目录创建 `config.yaml`（可直接复制 `config.example.yaml`），填写语雀 Token、模型地址与模型名、以及你的库列表：
+在仓库根目录复制 `config.example.yaml` 为 `config.yaml`，复制 `.env.example` 为 `.env`。仓库根目录与下文的 `goapp/` 是上下级目录。
 
-```yaml
-yuque:
-  token: ""                       # 建议留空，放到 .env 的 YUQUE_TOKEN
-  base_url: "https://www.yuque.com/api/v2"
-  pending_library: "待定"          # 无法分类的文章落到这个库
-
-llm:
-  base_url: "https://api.openai.com/v1"
-  api_key: ""                     # 建议放 .env 的 LLM_API_KEY
-  classify_model: "你的分类模型"
-  explain_model: "你的释义模型"
-
-libraries:
-  - {name: 技术, namespace: 你的空间, slug: 你的库标识, multiplier: 1.0}
-  - {name: 待定, namespace: 你的空间, slug: 你的待定库标识, multiplier: 1.0}
-```
-
-密钥建议写进同目录的 `.env`：
-
-```
-YUQUE_TOKEN=...
-LLM_API_KEY=...
-```
-
-程序启动时会读取 `.env`，已存在的环境变量优先。
+1. 在配置中填写模型地址、分类和释义模型名。把各语雀库的 `namespace` 和 `slug` 换成自己的值。
+2. 在本地环境设置 `YUQUE_TOKEN`、`LLM_API_KEY`、`KB_ADMIN_USERNAME` 和 `KB_ADMIN_PASSWORD`。首次启动需要同时设置管理员名和密码。后台保存模型密钥还需配置 `KB_CONFIG_ENCRYPTION_KEY`，详见 [部署文档](docs/DEPLOY.md)。
+3. 首次启动前填写目标库。库表为空时才会初始化，重启不会覆盖已有库的位置或倍率。仅在本机 HTTP 调试时可设置 `KB_COOKIE_SECURE=false`，公网 HTTPS 使用 `true`。启动时优先使用已有环境变量。保管好本地配置，避免提交密钥。
 
 ### 4. 准备分类档案
 
-分类靠的是「每个库一份 Markdown 档案」。`profiles/` 里附带了本项目的 15 份档案示例，可以直接改，也可以按同样结构自己写：
+默认按六个中类组织十五个正式库，示例配置与 `profiles/` 一一对应。只调整收录边界时可修改对应档案，建议保留二级分类身份，并说明下列内容。
 
 ```markdown
 ## 定位
@@ -152,7 +138,7 @@ LLM_API_KEY=...
 给出 0.80~1.00、0.50~0.79、0.20~0.49、0~0.19 四档的判据。
 ```
 
-档案文件名必须与 `config.yaml` 里的库名一致（`profiles/技术.md` 对应 `name: 技术`）。
+档案文件名与库名必须一致。更名或调整分组还需同步修改 `goapp/classify.go` 中的 `classificationGroups` 和分类提示词并重建程序。待定库单独配置，不参与评分。
 
 ### 5. 启动
 
@@ -179,9 +165,13 @@ cd goapp                    # 模板按相对路径读取，必须在 goapp 目�
 
 1. 看左边的预览，确认注释词位置是否合适；
 2. 在右边取消不需要的词、修改释义，或手动加词；
-3. 点「确认并写回语雀」。
+3. 点「写回语雀」。
 
-如果这篇是第一次写回，程序会先在目标库建文档再更新；如果远端正文在你上次写回之后被改过，会停下来提示，需要你确认「强制覆盖远端」才会继续。
+首次写回直接提交带注释的成稿。已有文档先回读再更新。点击后，下一篇就绪即切换，队列末尾返回首页。请以队列中的最终状态判断写回结果。远端内容变化或基线无法核实时，先保留远端内容并核对差异。
+
+- 手动添加按正文、原释义、补充释义、手改释义依次定位。段落内只标记同词首次命中，可识别行内代码中的完整英文标识符。
+- 「倍增！」在后台补充新词，不阻塞下一篇。改分类和添加词条前会先提交已有编辑。另一个页面已更新同一词条时会提示冲突。
+- 标题旁的 Aa 可调字体和字号，支持联动注释栏。偏好保存在当前浏览器，按账号区分。
 
 ---
 
@@ -192,7 +182,7 @@ cd goapp                    # 模板按相对路径读取，必须在 goapp 目�
 3. 在简悦里触发导出，正文会以 HTML 形式 POST 到 `/ingest/simpread`，文章归属到 token 对应的账户。
 4. 也可以安装 `scripts/simpread-kb-relay.user.js`。发布版脚本只使用 HTTPS，需在本地填写自己的 endpoint 和 Webhook token。
 
-Go 应用会校验 `X-Ingest-Key`，旧版固定 token 可以通过部署环境变量兼容到指定管理员账户。不要把真实 token 提交到仓库。
+Go 应用会校验 `X-Ingest-Key`，旧版固定 token 可以通过部署环境变量兼容到明确指定的账户。不要把真实 token 提交到仓库。
 
 ---
 
@@ -202,7 +192,7 @@ Go 应用会校验 `X-Ingest-Key`，旧版固定 token 可以通过部署环境�
 - `KB_CONFIG_ENCRYPTION_KEY` 用于加密后台保存的模型 API Key，只放在部署环境。
 - `/admin/settings` 管理 Provider、Base URL、模型、API Key、抽词提示词和释义提示词。
 - `/admin/users` 管理普通用户。管理员页面使用独立模板，不改变文章队列的入口和视觉。
-- 文章、批次、词条、释义缓存和队列进度按账户 owner 隔离。
+- 文章、批次、词条、草稿和队列进度按账户 owner 隔离。
 
 ## 配置项说明
 
@@ -214,9 +204,9 @@ Go 应用会校验 `X-Ingest-Key`，旧版固定 token 可以通过部署环境�
 | `llm.explain_model` | 释义用的模型 | 必填 |
 | `limits.density` | 每千字推荐几个注释词 | `2.5` |
 | `limits.floor` / `hard_cap` | 推荐数量下限 / 上限 | `3` / `14` |
-| `classify.threshold` | 分类置信度阈值 | `0.5` |
-| `classify.body_chars` | 分类时送入正文的最大字数 | `3000` |
-| `explain.online` | 是否联网查百科与搜索 | `true` |
+| `classify.threshold` | 中类置信度阈值 | `0.5` |
+| `classify.body_chars` | 分类正文节选预算，按首、中、尾取样 | `3000` |
+| `explain.online` | 启用词典与专业来源直查 | 示例为 `true` |
 | `explain.proxy` | 联网查询走的代理，留空为直连 | 空 |
 | `retention.auto_archive_written` | 写回成功后自动归档本地记录 | `false` |
 
@@ -236,8 +226,7 @@ Go 应用会校验 `X-Ingest-Key`，旧版固定 token 可以通过部署环境�
 
 | 文档 | 内容 |
 |---|---|
-| [`docs/PHASE-20261128.md`](docs/PHASE-20261128.md) | 本阶段账户、隔离、后台和前端修复总结 |
-|---|---|
+| [`docs/PHASE-20261128.md`](docs/PHASE-20261128.md) | 账户、隔离、后台和前端修复回顾 |
 | [docs/PIPELINE.md](docs/PIPELINE.md) | 全流程、状态机、批次与写回队列、冲突处理 |
 | [docs/API.md](docs/API.md) | 所有 HTTP 接口与命令行参数 |
 | [docs/DESIGN.md](docs/DESIGN.md) | 技术实现：数据表、分类、抽词、释义、排版规则 |
@@ -254,7 +243,7 @@ goapp/                     Go 源码（单一 main 包）
   ingest.go                解析、标题与链接归一化、正文哈希
   classify.go              库档案加载、打分提示词、分数校验
   terms.go                 候选词抽取、可注性过滤与排序
-  explain.go               释义：缓存 → 百科/Bing → 模型综合
+  explain.go               释义生成，与 direct.go 配合直查来源
   render.go                排版硬规则渲染
   pipeline.go              建档与写回
   pipeline_ai.go           导入、分类、抽词、重试、超时收口

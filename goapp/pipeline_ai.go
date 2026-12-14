@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
 )
 
 // importFile 解析并入库；先按 source_url，再按 content_hash 去重。
@@ -31,10 +30,10 @@ func importFileForOwner(db *sql.DB, c Config, path string, ownerID int64) (int64
 	if minutes <= 0 {
 		minutes = 10
 	}
-	res, err := db.Exec(`INSERT INTO documents (owner_id, source_url, title, author, published_at, raw_md, content_hash, units, status, deadline_at)
-		VALUES (?,?,?,?,?,?,?, ?, 'imported', datetime('now', ?))`,
+	res, err := db.Exec(`INSERT INTO documents (owner_id, source_url, title, author, published_at, raw_md, formula_state, content_hash, units, status, deadline_at)
+		VALUES (?,?,?,?,?,?,?,?,?, 'imported', datetime('now', ?))`,
 		ownerID, nullable(doc.SourceURL), doc.Title, nullable(doc.Author), nullable(doc.PublishedAt),
-		doc.BodyMD, doc.ContentHash, units, fmt.Sprintf("+%d minutes", minutes))
+		doc.BodyMD, doc.FormulaState, doc.ContentHash, units, fmt.Sprintf("+%d minutes", minutes))
 	if err != nil {
 		return 0, false, err
 	}
@@ -64,6 +63,16 @@ func classifyDocument(db *sql.DB, c Config, docID int64) (string, error) {
 	doc, err := getDocument(db, docID)
 	if err != nil {
 		return "", err
+	}
+	if doc.FormulaState == formulaSourceMissing {
+		return "", fmt.Errorf("%s：归档中缺少完整的 LaTeX 原式", formulaReviewMessage)
+	}
+	var repairs []formulaRepair
+	if doc.FormulaState == formulaRepairNeeded {
+		repairs = findFormulaRepairs(doc.RawMD)
+		if len(repairs) == 0 {
+			return "", errInvalid(formulaReviewMessage)
+		}
 	}
 	libs, err := listLibraries(db)
 	if err != nil {
@@ -95,25 +104,55 @@ func classifyDocument(db *sql.DB, c Config, docID int64) (string, error) {
 		return "", err
 	}
 	messages := classifyMessages(doc.Title, doc.RawMD, profiles, c.Classify.BodyChars)
-	var scores map[string]float64
-	var lastErr error
+	if len(repairs) != 0 {
+		if err := attachFormulaRepairs(messages, repairs); err != nil {
+			return "", err
+		}
+	}
+	var classification ClassificationResult
+	var classErr, formulaErr error
+	classValid := false
+	formulaValid := len(repairs) == 0
+	body := doc.RawMD
 	for attempt := 0; attempt < 2; attempt++ {
 		raw, err := llm.Chat(messages, "", 0)
 		if err != nil {
+			if !formulaValid {
+				return "", fmt.Errorf("%s：分类模型请求失败：%w", formulaReviewMessage, err)
+			}
 			return "", err
 		}
-		scores, lastErr = parseScores(raw, names)
-		if lastErr == nil {
+		if !classValid {
+			classification, classErr = parseClassification(raw, names)
+			classValid = classErr == nil
+		}
+		if !formulaValid {
+			body, formulaErr = applyFormulaRepairs(doc.RawMD, repairs, raw)
+			formulaValid = formulaErr == nil
+		}
+		if classValid && formulaValid {
 			break
 		}
 	}
-	if lastErr != nil {
-		db.Exec("UPDATE documents SET library_id=?, scores_json='{}', status='pending_class', error=? WHERE id=?",
-			pendingID, "分类结果两次校验失败："+lastErr.Error(), docID)
-		addEvent(db, docID, "classification_failed", map[string]any{"error": lastErr.Error()})
+	if formulaErr != nil {
+		return "", formulaErr
+	}
+	units := doc.Units
+	if len(repairs) != 0 {
+		units = countUnits(body)
+	}
+	if classErr != nil {
+		_, err := db.Exec("UPDATE documents SET library_id=?, scores_json='{}', status='pending_class', error=?, "+
+			"raw_md=?, units=?, formula_state='' WHERE id=?",
+			pendingID, "分类结果两次校验失败："+classErr.Error(), body, units, docID)
+		if err != nil {
+			return "", err
+		}
+		addEvent(db, docID, "classification_failed", map[string]any{"error": classErr.Error()})
 		return c.Yuque.PendingLibrary, nil
 	}
-	picked := pickLibrary(scores, c.Classify.Threshold)
+	scores := classification.Scores
+	picked := resolveClassification(classification, c.Classify.Threshold)
 	libID := pendingID
 	status := "pending_class"
 	if picked != "" {
@@ -125,9 +164,19 @@ func classifyDocument(db *sql.DB, c Config, docID int64) (string, error) {
 		status = "classified"
 	}
 	raw, _ := json.Marshal(scores)
-	db.Exec("UPDATE documents SET library_id=?, scores_json=?, status=?, error=NULL WHERE id=?",
-		libID, string(raw), status, docID)
-	addEvent(db, docID, "classified", map[string]any{"library": picked, "scores": scores})
+	if _, err := db.Exec("UPDATE documents SET library_id=?, scores_json=?, status=?, error=NULL, "+
+		"raw_md=?, units=?, formula_state='' WHERE id=?", libID, string(raw), status, body, units, docID); err != nil {
+		return "", err
+	}
+	addEvent(db, docID, "classified", map[string]any{
+		"middle_class":   classification.MiddleClass,
+		"library":        picked,
+		"middle_reason":  classification.MiddleReason,
+		"library_reason": classification.LibraryReason,
+		"fallback":       classification.Fallback,
+		"confidence":     classification.Confidence,
+		"scores":         scores,
+	})
 	return picked, nil
 }
 
@@ -163,12 +212,9 @@ func prepareTerms(db *sql.DB, c Config, docID int64, progress func(done, total i
 	}
 	picked := selectCandidates(doc.RawMD, candidates, n)
 	rows := make([]termRow, 0, len(picked))
+	hits := candidateDefinitions(picked, doc)
 	for i, cand := range picked {
-		context := cand.ContextSentence
-		if context == "" {
-			context = sentenceFor(cand.Term, doc.RawMD)
-		}
-		explanation, sources, _, err := explainOneForOwner(db, doc.OwnerID, cand.Term, context, doc.LibraryID, llm, true)
+		explanation, sources, err := explainTerm(cand.Term, cand.ContextSentence, hits[i], llm)
 		if err != nil {
 			return 0, err
 		}
@@ -186,14 +232,10 @@ func prepareTerms(db *sql.DB, c Config, docID int64, progress func(done, total i
 		return 0, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec("DELETE FROM terms WHERE document_id=? AND manual=0", docID); err != nil {
-		return 0, err
-	}
 	for _, row := range rows {
-		if _, err := tx.Exec(`INSERT INTO terms (document_id, term, type, importance, para_index, explanation, sources_json, selected, manual)
-			VALUES (?,?,?,?,?,?,?,1,0)
-			ON CONFLICT(document_id, term) DO UPDATE SET explanation=excluded.explanation,
-			sources_json=excluded.sources_json, selected=1`,
+		if _, err := tx.Exec(`INSERT INTO terms (document_id, term, type, importance, para_index, explanation, sources_json, selected, manual, explanation_edited, selection_edited)
+			VALUES (?,?,?,?,?,?,?,1,0,0,0)
+			ON CONFLICT(document_id, term) DO NOTHING`,
 			docID, row.term, row.typ, row.importance, row.paraIndex, row.explanation, row.sourcesJSON); err != nil {
 			return 0, err
 		}
@@ -212,20 +254,26 @@ func prepareTerms(db *sql.DB, c Config, docID int64, progress func(done, total i
 	return len(rows), nil
 }
 
-// processDocument 导入后的完整流程：分类 → 建档（软）→ 抽词，阶段进度写全。
+// processDocument 导入后的完整流程：分类 → 抽词，阶段进度写全。
 func processDocument(db *sql.DB, c Config, docID int64) error {
-	setStage(db, docID, "classifying", 20, "AI 分类")
-	if _, err := classifyDocument(db, c, docID); err != nil {
-		markFailed(db, docID, err)
+	unlock := lockYuqueDocument(docID, true)
+	defer unlock()
+	corrected, err := hasLibraryCorrection(db, docID)
+	if err != nil {
 		return err
+	}
+	setStage(db, docID, "classifying", 20, "AI 分类")
+	if !corrected {
+		if _, err := classifyDocument(db, c, docID); err != nil {
+			markFailed(db, docID, err)
+			return err
+		}
 	}
 	doc, err := getDocument(db, docID)
 	if err != nil {
 		markFailed(db, docID, err)
 		return err
 	}
-	setStage(db, docID, "creating", 35, "语雀建档")
-	note := createDocSoftly(db, c, docID)
 	setStage(db, docID, "extracting", 45, "抽取候选词")
 	_, err = prepareTerms(db, c, docID, func(done, total int, term string) {
 		setStage(db, docID, "explaining", 45+50*done/maxInt(total, 1), termDetail(done, total, term))
@@ -233,9 +281,6 @@ func processDocument(db *sql.DB, c Config, docID int64) error {
 	if err != nil {
 		markFailed(db, docID, err)
 		return err
-	}
-	if note != "" {
-		db.Exec("UPDATE documents SET error=? WHERE id=?", note, docID)
 	}
 	stage := "待审核"
 	if doc.Status == "pending_class" {
@@ -256,72 +301,68 @@ func termDetail(done, total int, term string) string {
 	return itoa(done) + "/" + itoa(total) + " " + term
 }
 
-// retryDocument 重跑一篇：重置状态 → 分类（缺失时）→ 建档 → 抽词。
+// retryDocument 重跑一篇：重置状态 → 分类（缺失时）→ 抽词。
 func retryDocument(db *sql.DB, c Config, docID int64) (string, error) {
+	unlock := lockYuqueDocument(docID, false)
+	if unlock == nil {
+		return "", errInvalid("文章正在处理、改分类或写回")
+	}
+	defer unlock()
+	pending, err := writePending(db, docID)
+	if err != nil {
+		return "", err
+	}
+	if pending {
+		return "", errInvalid("文章还有待处理的写回任务")
+	}
 	db.Exec("UPDATE documents SET status='imported', error=NULL WHERE id=?", docID)
 	doc, err := getDocument(db, docID)
 	if err != nil {
 		return "", err
 	}
-	if !doc.LibraryID.Valid {
+	if !doc.LibraryID.Valid || doc.FormulaState != "" {
 		if _, err := classifyDocument(db, c, docID); err != nil {
 			markFailed(db, docID, err)
 			return "", err
 		}
-		if doc, err = getDocument(db, docID); err != nil {
-			return "", err
-		}
-	}
-	note := ""
-	if !doc.YuqueDocID.Valid {
-		note = createDocSoftly(db, c, docID)
-		if doc, err = getDocument(db, docID); err != nil {
-			return "", err
-		}
-	}
-	status := "terms_ready"
-	if lib, err := getLibrary(db, doc.LibraryID.Int64); err == nil && isPending(c, lib) {
-		status = "pending_class"
 	}
 	if _, err := prepareTerms(db, c, docID, nil); err != nil {
 		markFailed(db, docID, err)
 		return "", err
 	}
-	if lib, err := getLibrary(db, doc.LibraryID.Int64); err == nil && isPending(c, lib) {
-		status = "pending_class"
+	doc, err = getDocument(db, docID)
+	if err != nil {
+		return "", err
 	}
-	db.Exec("UPDATE documents SET status=? WHERE id=?", status, docID)
-	if note != "" {
-		db.Exec("UPDATE documents SET error=? WHERE id=?", note, docID)
-	}
+	status := doc.Status
 	setStage(db, docID, "done", 100, pick(statusLabels, status))
 	return status, nil
 }
 
 // saveTerms 保存勾选与释义编辑。
-func saveTerms(db *sql.DB, docID int64, selected map[int64]bool, explanations map[int64]string) {
-	rows, err := db.Query("SELECT id FROM terms WHERE document_id=?", docID)
+func saveTerms(db *sql.DB, docID int64, selected map[int64]bool, explanations map[int64]string) error {
+	if len(explanations) == 0 {
+		return nil
+	}
+	tx, err := db.Begin()
 	if err != nil {
-		return
+		return err
 	}
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		rows.Scan(&id)
-		ids = append(ids, id)
+	defer tx.Rollback()
+	if err := saveTermsInTx(tx, docID, selected, explanations); err != nil {
+		return err
 	}
-	rows.Close()
-	for _, id := range ids {
-		sel := 0
-		if selected[id] {
-			sel = 1
-		}
-		if text, ok := explanations[id]; ok && strings.TrimSpace(text) != "" {
-			db.Exec("UPDATE terms SET selected=?, explanation=? WHERE id=?", sel, text, id)
-		} else {
-			db.Exec("UPDATE terms SET selected=? WHERE id=?", sel, id)
+	return tx.Commit()
+}
+
+// Only update the terms present on this page. A background job may have added others.
+func saveTermsInTx(tx *sql.Tx, docID int64, selected map[int64]bool, explanations map[int64]string) error {
+	for id, explanation := range explanations {
+		if _, err := tx.Exec(editTermSQL, explanation, selected[id], id, docID); err != nil {
+			return err
 		}
 	}
+	return nil
 }
 
 // failOverdue 把超过 deadline 仍停在中间态的文章收口为 failed（对应 Python 的 fail_overdue）。

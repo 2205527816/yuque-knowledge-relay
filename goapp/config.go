@@ -92,9 +92,6 @@ func loadConfig() (Config, error) {
 	if c.Yuque.BaseURL == "" {
 		c.Yuque.BaseURL = "https://www.yuque.com/api/v2"
 	}
-	if c.LLM.BaseURL == "" {
-		c.LLM.BaseURL = "http://20.255.58.42/v1"
-	}
 	if c.Classify.Threshold == 0 {
 		c.Classify.Threshold = 0.5
 	}

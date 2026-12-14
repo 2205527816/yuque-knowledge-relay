@@ -1,7 +1,24 @@
 ﻿{{define "title"}}{{.Doc.Title}} · 知识库中转站{{end}}
+{{define "term-card"}}
+            <section class="term-card" data-revision="{{.Revision}}" data-extensions="{{.ExtensionData}}">
+              <div class="term-head">
+                <label><input type="checkbox" name="term_ids" value="{{.ID}}" {{if .Selected}}checked{{end}}><span>{{.Term}}</span></label>
+                {{if .Type}}<span class="term-type">{{.Type}}</span>{{end}}
+              </div>
+              <p class="term-sources">
+                {{if .OriginName}}<a href="{{.Origin}}" target="_blank" rel="noopener noreferrer">{{.OriginName}}</a>{{end}}{{if .Edited}}<span>已编辑</span>{{end}}
+                {{if .HasWiki}}<span>百度百科</span>{{end}}{{if .HasGoogle}}<span>Bing</span>{{end}}{{if .HasCache}}<span>缓存</span>{{end}}
+                {{if .Fallback}}<span class="source-fallback" title="释义由模型生成">仅模型</span>{{end}}{{if .Manual}}<span>手动</span>{{end}}
+              </p>
+              <label class="visually-hidden" for="explanation-{{.ID}}">{{.Term}}的释义</label>
+              <textarea id="explanation-{{.ID}}" name="explanation_{{.ID}}" rows="4">{{.Explanation}}</textarea>
+              <button type="submit" formaction="/docs/{{.DocumentID}}/terms/{{.ID}}/regenerate" class="text-button term-regenerate">重新生成释义</button>
+              <div class="extensions"></div>
+            </section>
+{{end}}
 {{define "content"}}
 <section class="review-view view-transition" aria-labelledby="review-title">
-  <nav class="breadcrumb" aria-label="当前位置"><a href="/">文章队列</a><span aria-hidden="true">/</span><span>审核文章</span></nav>
+  <nav class="breadcrumb" aria-label="当前位置"><a href="{{.QueueURL}}">文章队列</a><span aria-hidden="true">/</span><span>审核文章</span></nav>
   <header class="review-head">
     <div class="review-title-row">
       {{if .Library}}{{approvedSeal .Library.Name}}{{end}}
@@ -13,53 +30,81 @@
           <span class="row-status {{.Doc.Status}}">{{statusLabel (rowStatus .Doc)}}</span>
           <span>{{retentionLabel .Doc.Retention}}</span>
           {{if .Doc.SourceURL}}<a href="{{.Doc.SourceURL}}" target="_blank" rel="noreferrer">打开原文 ↗</a>{{end}}
-          {{if and .Doc.YuqueDocID.Valid .Library}}<a href="https://www.yuque.com/{{.Library.Namespace}}/{{.Library.Slug}}/kb-{{.HashShort}}" target="_blank" rel="noreferrer">打开语雀 ↗</a>{{end}}
+          {{if .YuqueLibrary}}<a href="https://www.yuque.com/{{.YuqueLibrary.Namespace}}/{{.YuqueLibrary.Slug}}/kb-{{.HashShort}}" target="_blank" rel="noreferrer">打开语雀 ↗</a>{{end}}
         </div>
       </div>
+      {{if not .Doc.FormulaState}}
+      <button type="button" id="reading-toggle" popovertarget="reading-settings" aria-label="阅读设置" title="阅读设置" hidden>Aa</button>
+      <div id="reading-settings" popover="auto" role="dialog" aria-labelledby="reading-label">
+        <div class="reading-row"><strong id="reading-label">阅读设置</strong><button type="button" class="text-button" id="reading-reset">恢复默认</button></div>
+        <div class="reading-row reading-size-row">
+          <label for="reading-size">字号</label>
+          <button type="button" data-step="-1" aria-label="减小字号">A−</button>
+          <input id="reading-size" type="number" min="12" max="32" step="1" inputmode="numeric" aria-label="字号（像素）">
+          <button type="button" data-step="1" aria-label="增大字号">A＋</button>
+        </div>
+        <fieldset><legend>字体</legend><div class="reading-fonts">
+          <button type="button" data-face="song" aria-pressed="false">宋体</button>
+          <button type="button" data-face="hei" aria-pressed="false">黑体</button>
+          <button type="button" data-face="kai" aria-pressed="false">楷体</button>
+          <button type="button" data-face="fang" aria-pressed="false">仿宋</button>
+          <button type="button" data-face="mono" aria-pressed="false">等宽</button>
+          <button type="button" data-face="system" aria-pressed="false">系统</button>
+        </div></fieldset>
+        <label class="reading-link"><input id="reading-notes" type="checkbox">同时调整注释栏</label>
+      </div>
+      {{end}}
     </div>
-    {{if or .Conflict (eq .Doc.Error.String "远端正文已被修改，确认后可强制覆盖") (eq .Doc.Error.String "远端文档已转为 lake 格式，确认后可强制覆盖")}}
+    {{if .Doc.FormulaState}}
+    <p class="callout" role="status">{{if .Doc.Error.Valid}}{{.Doc.Error.String}}{{else}}正在核对公式{{end}}</p>
+    {{else if .Conflict}}
     <div class="callout conflict-warning" role="alert">
       <span>{{if .Doc.Error.Valid}}{{.Doc.Error.String}}{{else}}远端正文有改动，请先核对语雀文档。{{end}}</span>
+      {{if and .Library .Library.Namespace .Library.Slug}}<a href="https://www.yuque.com/{{.Library.Namespace}}/{{.Library.Slug}}/kb-{{.HashShort}}" target="_blank" rel="noreferrer">核对目标库正文 ↗</a>{{end}}
       <form method="post" action="/docs/{{.Doc.ID}}/write" data-confirm="强制覆盖会替换语雀上的整篇正文。确认继续？">
       <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+        {{if .Library}}<input type="hidden" name="library_id" value="{{.Library.ID}}">{{end}}
         <input type="hidden" name="force" value="1">
-        <button class="button danger small" type="submit">强制覆盖远端</button>
+        <button class="button danger small" type="submit" name="write_intent" value="confirm">写回语雀（强制覆盖远端）</button>
       </form>
     </div>
     {{else if .Doc.Error.Valid}}<p class="callout" role="alert">{{.Doc.Error.String}}</p>{{end}}
+    {{if .Doc.SupplementError}}<p class="callout" role="alert">倍增失败：{{.Doc.SupplementError}}</p>{{end}}
+    <p id="review-submit-error" class="callout" role="alert" hidden></p>
   </header>
   <div class="review-tools">
-    <form method="post" action="/docs/{{.Doc.ID}}/library" class="inline-settings">
-      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+    {{if not .Doc.FormulaState}}
+    <div class="inline-settings">
       <label for="review-library">归入知识库
-        <select id="review-library" name="library_id" required>
+        <select id="review-library" name="library_id" form="terms-form">
           <option value="">选择知识库</option>
           {{range .Libraries}}<option value="{{.ID}}" {{if $.Library}}{{if eq .ID $.Library.ID}}selected{{end}}{{end}}>{{.Name}}</option>{{end}}
         </select>
       </label>
-      <button type="submit" class="text-button">改分类</button>
-    </form>
+      <button type="submit" form="terms-form" formaction="{{reviewDocURL .Doc.ID .QueueURL "/library"}}" class="text-button library-change">改分类</button>
+    </div>
+    {{end}}
     <div class="review-local-actions">
-      {{if eq .Doc.Status "failed"}}
+      {{if and (eq .Doc.Status "failed") (ne .Doc.FormulaState "unverified")}}
       <form method="post" action="/docs/{{.Doc.ID}}/retry">
       <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
       <input type="hidden" name="_csrf" value="{{.CSRFToken}}"><button type="submit" class="text-button">重试处理</button></form>
       {{end}}
       {{if eq .Doc.Retention "active"}}
-      <form method="post" action="/docs/{{.Doc.ID}}/retention">
+      <form method="post" action="{{reviewDocURL .Doc.ID .QueueURL "/retention"}}">
       <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
         <input type="hidden" name="retention_status" value="archived">
         <button type="submit" class="text-button">归档文章</button>
       </form>
       {{else}}
-      <form method="post" action="/docs/{{.Doc.ID}}/retention">
+      <form method="post" action="{{reviewDocURL .Doc.ID .QueueURL "/retention"}}">
       <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
         <input type="hidden" name="retention_status" value="active">
         <button type="submit" class="text-button">恢复到进行中</button>
       </form>
       {{end}}
       {{if ne .Doc.Retention "trash"}}
-      <form method="post" action="/docs/{{.Doc.ID}}/retention" data-confirm="移入回收站后仍可恢复，继续？">
+      <form method="post" action="{{reviewDocURL .Doc.ID .QueueURL "/retention"}}" data-confirm="移入回收站后仍可恢复，继续？">
       <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
         <input type="hidden" name="retention_status" value="trash">
         <button type="submit" class="text-button">移入回收站</button>
@@ -67,6 +112,7 @@
       {{end}}
     </div>
   </div>
+  {{if not .Doc.FormulaState}}
   <nav class="review-mobile-links" aria-label="跳到阅读区域"><a href="#reader-column">阅读正文 ↓</a><a href="#annotation-column">编辑注释 ↓</a></nav>
   <div class="review-layout" data-article-id="{{.Doc.ID}}">
     <section class="reader-column review-pane" id="reader-column">
@@ -99,44 +145,45 @@
     <aside class="annotation-column review-pane" id="annotation-column">
       <div class="annotation-heading review-pane-head">
         <h2 id="review-notes-heading">注释词 <span id="term-selection-count"></span></h2>
-        {{if and .Terms (or (eq .Doc.Status "terms_ready") (eq .Doc.Status "pending_class"))}}
-        <button type="submit" form="terms-form" formaction="/docs/{{.Doc.ID}}/terms/double" class="button danger small term-double" title="按当前注释词数量补充同等数量的新词">倍增！</button>
+        {{if eq .Doc.SupplementState "queued"}}
+        <span class="row-status" role="status">倍增中</span>
+        {{else if or (eq .Doc.Status "terms_ready") (eq .Doc.Status "pending_class")}}
+        <button type="submit" form="terms-form" formaction="{{reviewDocURL .Doc.ID .QueueURL "/terms/double"}}" class="button danger small term-double" {{if not .Terms}}hidden{{end}} title="按当前注释词数量补充同等数量的新词">倍增！</button>
         {{end}}
       </div>
       <div class="review-pane-scroll" id="review-notes-scroll" role="region" tabindex="0" aria-labelledby="review-notes-heading">
         <div class="review-pane-content">
-          <form id="terms-form" method="post" action="/docs/{{.Doc.ID}}/write" data-doc-id="{{.Doc.ID}}">
+          <form id="terms-form" method="post" action="{{reviewDocURL .Doc.ID .QueueURL "/save"}}" data-doc-id="{{.Doc.ID}}" data-owner="{{.Doc.OwnerID}}" data-library="{{if .Library}}{{.Library.ID}}{{end}}">
       <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
-            {{if .Terms}}<div class="term-bulk"><button type="button" class="text-button" data-select-terms="yes">全选</button><button type="button" class="text-button" data-select-terms="no">全不选</button></div>{{end}}
+            <div class="term-bulk" {{if not .Terms}}hidden{{end}}><button type="button" class="text-button" data-select-terms="yes">全选</button><button type="button" class="text-button" data-select-terms="no">全不选</button></div>
             {{range .Terms}}
-            <section class="term-card">
-              <div class="term-head">
-                <label><input type="checkbox" name="term_ids" value="{{.ID}}" {{if .Selected}}checked{{end}}><span>{{.Term}}</span></label>
-                {{if .Type}}<span class="term-type">{{.Type}}</span>{{end}}
-              </div>
-              <p class="term-sources">
-                {{if .HasWiki}}<span>百度百科</span>{{end}}{{if .HasGoogle}}<span>Bing</span>{{end}}{{if .HasCache}}<span>缓存</span>{{end}}
-                {{if .Fallback}}<span class="source-fallback" title="释义由模型生成">仅模型</span>{{end}}{{if .Manual}}<span>手动</span>{{end}}
-              </p>
-              <label class="visually-hidden" for="explanation-{{.ID}}">{{.Term}}的释义</label>
-              <textarea id="explanation-{{.ID}}" name="explanation_{{.ID}}" rows="4">{{.Explanation}}</textarea>
-              <button type="submit" formaction="/docs/{{$.Doc.ID}}/terms/{{.ID}}/regenerate" class="text-button term-regenerate">重新生成释义</button>
-            </section>
+            {{template "term-card" .}}
             {{else}}
-            <p>暂无候选词，可在下方手动添加。</p>
+            <p id="empty-terms">暂无候选词，可在下方手动添加。</p>
             {{end}}
           </form>
+          <template id="extension-template">
+            <div class="extension">
+              <div class="term-head"><label><input type="checkbox"><span></span></label><button class="text-button extension-delete" type="button">删除</button></div>
+              <small class="extension-origin" hidden></small>
+              <small class="extension-warning" hidden>原释义中已找不到这个词，请核对。</small>
+              <textarea rows="3"></textarea>
+              <button type="button" class="text-button extension-regenerate">重新生成释义</button>
+            </div>
+          </template>
+        </div>
+      </div>
           <form method="post" action="/docs/{{.Doc.ID}}/terms/add" class="add-term-form">
       <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+            <div id="term-jobs" aria-live="polite"></div>
             <label for="new-term">手动添加词条</label>
             <div class="inline-settings"><input id="new-term" name="term" placeholder="如：路径依赖" required><button class="button small">添加并生成释义</button></div>
           </form>
-        </div>
-      </div>
       <div class="annotation-submit">
+        <small class="save-state" id="draft-state" role="status" aria-live="polite"></small>
         <div class="buttons">
-          <button type="submit" form="terms-form" formaction="/docs/{{.Doc.ID}}/save" class="button">保存草稿</button>
-          <button type="submit" form="terms-form" class="button primary">写回语雀</button>
+          <button type="submit" form="terms-form" formaction="{{reviewDocURL .Doc.ID .QueueURL "/save"}}" class="button">保存草稿</button>
+          <button type="submit" form="terms-form" formaction="{{reviewDocURL .Doc.ID .QueueURL "/write"}}" name="write_intent" value="confirm" class="button primary">写回语雀</button>
         </div>
       </div>
     </aside>
@@ -144,5 +191,6 @@
       <div class="review-resize-handle" tabindex="0" role="slider" aria-label="调整正文和注释窗口" aria-description="上下方向键调整高度，左右方向键调整宽度" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Home End" aria-orientation="vertical" aria-controls="review-reader-scroll review-notes-scroll" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" title="上下拖动调整高度，左右拖动调整宽度"><svg class="review-resize-cloud" viewBox="0 0 52 28" aria-hidden="true" focusable="false"><path d="M9 8 C11 0 22 0 25 6 C31 3 37 9 33 15 C41 9 46 17 52 15 Q49 19 43 17 C35 18 33 26 23 26 Q16 26 12 22 C7 25 1 22 2 17 C-2 12 2 7 9 8 Z M11 10 C4 14 10 21 14 17 Q16 14 12 14 C16 11 18 17 15 19 C9 24 3 15 11 10 Z M30 14 C33 10 27 9 27 13 C28 22 39 9 46 15 C39 12 33 22 28 18 C22 14 28 6 32 11 Q33 13 30 14 Z" fill="currentColor" fill-rule="evenodd"></path></svg></div>
     </div>
   </div>
+  {{end}}
 </section>
 {{end}}

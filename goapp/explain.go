@@ -3,9 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/base64"
-	"encoding/json"
 	"encoding/xml"
 	"html"
 	"io"
@@ -261,7 +259,6 @@ func squash(text string) string {
 	return strings.Trim(t, "\\\"'“”‘’")
 }
 
-// composeExplanation 用百度百科 + Bing 摘要让模型写 40–120 字释义。
 func composeExplanation(term, context string, baike *BaikeResult, bing []BingRow, llm *LLM) (string, error) {
 	baikeText := "无"
 	if baike != nil {
@@ -298,53 +295,4 @@ func composeExplanation(term, context string, baike *BaikeResult, bing []BingRow
 		text = strings.TrimRight(string(r[:200]), "，。；、") + "。"
 	}
 	return text, nil
-}
-
-// explainOne 先查 glossary 缓存，再联网检索并用模型综合。
-func explainOne(db *sql.DB, term, context string, libraryID sql.NullInt64, llm *LLM, useCache bool) (string, map[string]any, bool, error) {
-	return explainOneForOwner(db, 0, term, context, libraryID, llm, useCache)
-}
-
-func explainOneForOwner(db *sql.DB, ownerID int64, term, context string, libraryID sql.NullInt64, llm *LLM, useCache bool) (string, map[string]any, bool, error) {
-	if useCache {
-		var explanation, sourcesJSON string
-		err := db.QueryRow("SELECT explanation, COALESCE(sources_json,'{}') FROM glossary WHERE owner_id=? AND term=? AND library_id=?", ownerID, term, libraryID).
-			Scan(&explanation, &sourcesJSON)
-		if err == nil && explanation != "" {
-			sources := map[string]any{}
-			json.Unmarshal([]byte(sourcesJSON), &sources)
-			sources["cached"] = true
-			return explanation, sources, true, nil
-		}
-	}
-	var baike *BaikeResult
-	var bing []BingRow
-	if cfg.Explain.Online {
-		client := httpClient(cfg.Explain.Proxy, explainSearchTimeout)
-		defer client.CloseIdleConnections()
-		baike, bing = lookupSources(term, client)
-	}
-	explanation, err := composeExplanation(term, context, baike, bing, llm)
-	if err != nil {
-		return "", nil, false, err
-	}
-	sources := map[string]any{
-		"wiki":         baike,
-		"google":       bing,
-		"llm_fallback": baike == nil && len(bing) == 0,
-	}
-	return explanation, sources, false, nil
-}
-
-func saveGlossary(db *sql.DB, term string, libraryID sql.NullInt64, explanation string, sources map[string]any) {
-	saveGlossaryForOwner(db, 0, term, libraryID, explanation, sources)
-}
-
-func saveGlossaryForOwner(db *sql.DB, ownerID int64, term string, libraryID sql.NullInt64, explanation string, sources map[string]any) {
-	raw, _ := json.Marshal(sources)
-	db.Exec(`INSERT INTO glossary (owner_id, term, library_id, explanation, sources_json, updated_at)
-		VALUES (?, ?, ?, ?, ?, datetime('now'))
-		ON CONFLICT(owner_id, term, library_id) DO UPDATE SET
-		explanation=excluded.explanation, sources_json=excluded.sources_json, updated_at=datetime('now')`,
-		ownerID, term, libraryID, explanation, string(raw))
 }

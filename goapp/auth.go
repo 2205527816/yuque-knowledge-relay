@@ -370,6 +370,9 @@ func resetUserPassword(db *sql.DB, username, password string) error {
 	if err != nil {
 		return err
 	}
+	if user == nil || user.Role != "admin" {
+		return errors.New("只能重置已有的管理员账户")
+	}
 	hashed, err := hashPassword(password)
 	if err != nil {
 		return err
@@ -379,8 +382,8 @@ func resetUserPassword(db *sql.DB, username, password string) error {
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.Exec(`UPDATE users SET password_hash=?, role='admin', is_active=1,
-		must_change_password=0, updated_at=datetime('now') WHERE id=?`, hashed, user.ID)
+	result, err := tx.Exec(`UPDATE users SET password_hash=?, is_active=1,
+		must_change_password=0, updated_at=datetime('now') WHERE id=? AND role='admin'`, hashed, user.ID)
 	if err != nil {
 		return err
 	}
@@ -579,7 +582,7 @@ func legacyIngestUser(db *sql.DB, r *http.Request) (*User, bool) {
 	}
 	username := strings.TrimSpace(os.Getenv("KB_LEGACY_INGEST_USER"))
 	if username == "" {
-		username = "redjohn"
+		return nil, false
 	}
 	user, err := getUserByUsername(db, username)
 	if err != nil || user == nil || !user.Active {

@@ -51,7 +51,7 @@ func TestIngestMatchesPythonBaseline(t *testing.T) {
 		if got.Title != c.Title || got.SourceURL != c.SourceURL || got.Author != c.Author ||
 			got.PublishedAt != c.PublishedAt || got.BodyMD != c.BodyMD || got.ContentHash != c.ContentHash {
 			t.Errorf("parse %s 不一致:\n got=%+v\nwant=%+v", c.Name, got,
-				ParsedDoc{c.Title, c.SourceURL, c.Author, c.PublishedAt, c.BodyMD, c.ContentHash})
+				ParsedDoc{Title: c.Title, SourceURL: c.SourceURL, Author: c.Author, PublishedAt: c.PublishedAt, BodyMD: c.BodyMD, ContentHash: c.ContentHash})
 		}
 	}
 	for _, c := range fx.URLs {

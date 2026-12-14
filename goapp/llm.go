@@ -33,14 +33,22 @@ func newLLM(baseURL, apiKey, model string) *LLM {
 }
 
 func (l *LLM) Chat(messages []map[string]string, model string, temperature float64) (string, error) {
+	return l.chat(messages, model, temperature, 0)
+}
+
+func (l *LLM) chat(messages []map[string]string, model string, temperature float64, maxTokens int) (string, error) {
 	if model == "" {
 		model = l.Model
 	}
-	payload, _ := json.Marshal(map[string]any{
+	payloadMap := map[string]any{
 		"model":       model,
 		"messages":    messages,
 		"temperature": temperature,
-	})
+	}
+	if maxTokens > 0 {
+		payloadMap["max_tokens"] = maxTokens
+	}
+	payload, _ := json.Marshal(payloadMap)
 	req, err := http.NewRequest("POST", l.URL, bytes.NewReader(payload))
 	if err != nil {
 		return "", &LLMError{err.Error()}
@@ -73,6 +81,21 @@ func (l *LLM) Chat(messages []map[string]string, model string, temperature float
 		return "", &LLMError{"LLM 返回格式异常"}
 	}
 	return out.Choices[0].Message.Content, nil
+}
+
+// TestConnection sends a minimal request without changing runtime settings.
+func (l *LLM) TestConnection(model string) error {
+	if model == "" {
+		model = l.Model
+	}
+	if model == "" {
+		return &LLMError{"未配置模型名称"}
+	}
+	_, err := l.chat([]map[string]string{
+		{"role": "system", "content": "你正在进行模型连接测试。只回复 OK。"},
+		{"role": "user", "content": "OK"},
+	}, model, 0, 1)
+	return err
 }
 
 func (l *LLM) ChatJSON(messages []map[string]string, model string) (map[string]any, error) {

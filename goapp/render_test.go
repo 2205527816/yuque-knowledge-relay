@@ -95,3 +95,15 @@ func TestParseCandidatesTolerance(t *testing.T) {
 		t.Fatalf("去重或夹紧失败: %+v", cands)
 	}
 }
+
+func TestFirstMarkPerParagraph(t *testing.T) {
+	text := "精神分析学和心理学，精神分析学。`心理学`心理学。" + string(rune(10)) + "精神分析学。"
+	got, words := annotateText(text, []string{"心理学", "精神分析学"})
+	if got != "***精神分析学***和***心理学***，精神分析学。`心理学`心理学。"+string(rune(10))+"精神分析学。" || !reflect.DeepEqual(words, []string{"精神分析学", "心理学"}) {
+		t.Fatalf("%s %v", got, words)
+	}
+	next, _ := annotateText("心理学与心理学", []string{"心理学"})
+	if next != "***心理学***与心理学" {
+		t.Fatal(next)
+	}
+}

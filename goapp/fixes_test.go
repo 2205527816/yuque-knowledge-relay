@@ -10,7 +10,6 @@ import (
 	"time"
 )
 
-// 客户端层已 trip，soft wrapper 不应再 trip 一次（否则 60s 直接跳 300s）。
 func TestSingle429TripsOnce(t *testing.T) {
 	db := testDB(t)
 	id := seedDoc(t, db, "机器学习很重要。")
@@ -20,8 +19,8 @@ func TestSingle429TripsOnce(t *testing.T) {
 	clientsFor = func(Config) YuqueClient { return breakerGuard{inner: stub} }
 	t.Cleanup(func() { clientsFor = old; yuqueB.reset() })
 
-	if note := createDocSoftly(db, testConfig(), id); !strings.Contains(note, "429") {
-		t.Fatalf("应提示限流: %s", note)
+	if _, err := writeBack(db, testConfig(), id, nil, false); err == nil || !strings.Contains(err.Error(), "429") {
+		t.Fatal(err)
 	}
 	if rem := yuqueB.remaining(); rem > 70*time.Second {
 		t.Fatalf("重复 trip 了：剩余 %v（应约 60s）", rem)
@@ -54,15 +53,14 @@ func TestFailOverdue(t *testing.T) {
 	}
 }
 
-// 写回作业落盘后可恢复。
-func TestPendingWritesPersistAndReload(t *testing.T) {
+func TestUnconfirmedWriteCannotResume(t *testing.T) {
 	db := testDB(t)
 	id := seedDoc(t, db, "机器学习很重要。")
 	if err := persistWrite(db, id, true); err != nil {
 		t.Fatal(err)
 	}
 	jobs := loadPendingWrites(db)
-	if len(jobs) != 1 || jobs[0].docID != id || !jobs[0].force {
+	if len(jobs) != 0 {
 		t.Fatalf("恢复结果不对: %+v", jobs)
 	}
 	clearPersistedWrite(db, id)
@@ -107,13 +105,14 @@ func TestPersistWriteKeepsForce(t *testing.T) {
 func TestWriteJobKeptOnFailure(t *testing.T) {
 	db := testDB(t)
 	id := seedDoc(t, db, "机器学习很重要。")
-	db.Exec("UPDATE documents SET yuque_doc_id=100 WHERE id=?", id)
-	stub := &pipeStub{remote: RemoteDoc{ID: 100, Format: "markdown", Body: nil}, updateErr: &YuqueError{"模拟网络失败"}}
+	db.Exec("UPDATE documents SET yuque_doc_id=100, yuque_library_id=1 WHERE id=?", id)
+	body := "机器学习很重要。"
+	stub := &pipeStub{remote: RemoteDoc{ID: 100, Format: "markdown", Body: &body}, updateErr: &YuqueError{"模拟网络失败"}}
 	withStub(t, stub)
 	resetWriteWorker()
 	startWriteWorker(db, testConfig())
 	persistWrite(db, id, false)
-	enqueueWrite(writeJob{docID: id})
+	enqueueWrite(writeJob{docID: id, anns: []Annotation{{Term: "机器学习", Explanation: "释义"}}})
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -131,7 +130,7 @@ func TestWriteJobKeptOnFailure(t *testing.T) {
 func TestWriteJobConflictCleared(t *testing.T) {
 	db := testDB(t)
 	id := seedDoc(t, db, "机器学习很重要。")
-	db.Exec("UPDATE documents SET yuque_doc_id=100 WHERE id=?", id)
+	db.Exec("UPDATE documents SET yuque_doc_id=100, yuque_library_id=1 WHERE id=?", id)
 	stub := &pipeStub{remote: RemoteDoc{ID: 100, Format: "lake"}}
 	withStub(t, stub)
 	resetWriteWorker()
@@ -157,15 +156,15 @@ func TestWriteJobConflictCleared(t *testing.T) {
 func TestWriteJobClearedOnSuccess(t *testing.T) {
 	db := testDB(t)
 	id := seedDoc(t, db, "机器学习很重要。")
-	db.Exec("UPDATE documents SET yuque_doc_id=100 WHERE id=?", id)
-	stub := &pipeStub{remote: RemoteDoc{ID: 100, Format: "markdown"}}
+	db.Exec("UPDATE documents SET yuque_doc_id=100, yuque_library_id=1 WHERE id=?", id)
+	body := "机器学习很重要。"
+	stub := &pipeStub{remote: RemoteDoc{ID: 100, Format: "markdown", Body: &body}}
 	withStub(t, stub)
 	resetWriteWorker()
 	startWriteWorker(db, testConfig())
 	persistWrite(db, id, false)
 	enqueueWrite(writeJob{docID: id})
 
-	// 写回先置 written，随后才清作业行；轮询两个条件同时成立
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		var n int

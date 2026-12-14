@@ -13,7 +13,7 @@
   let landingHandle;
   let lastHorizontalDirection;
   const reduceCloudMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  const scriptVersion = '20261125-action-skeleton-2';
+  const scriptVersion = '20261214-reading-1';
   const cloudMarkup = '<svg id="loading-cloud" viewBox="0 0 52 28" aria-hidden="true" focusable="false"><path d="M9 8 C11 0 22 0 25 6 C31 3 37 9 33 15 C41 9 46 17 52 15 Q49 19 43 17 C35 18 33 26 23 26 Q16 26 12 22 C7 25 1 22 2 17 C-2 12 2 7 9 8 Z M11 10 C4 14 10 21 14 17 Q16 14 12 14 C16 11 18 17 15 19 C9 24 3 15 11 10 Z M30 14 C33 10 27 9 27 13 C28 22 39 9 46 15 C39 12 33 22 28 18 C22 14 28 6 32 11 Q33 13 30 14 Z" fill="currentColor" fill-rule="evenodd"></path></svg>';
 
   const query = (selector, root = document) => root.querySelector(selector);
@@ -426,6 +426,16 @@
   async function loadPage(url, push = true) {
     if (navigating) return;
     navigating = true;
+    const draft = window.krDraft;
+    if (draft?.dirty()) {
+      draft.terms.inert = true;
+      if (!await draft.flush()) {
+        draft.terms.inert = false;
+        navigating = false;
+        return;
+      }
+    }
+    window.krDraft = null;
     stopPage();
     showSkeleton(url);
     controller = new AbortController();
@@ -475,6 +485,7 @@
     loadPage(url);
   });
 
+  window.krLoadPage = loadPage;
   window.addEventListener('popstate', () => loadPage(new URL(location.href), false));
   reduceCloudMotion.addEventListener('change', () => { if (reduceCloudMotion.matches) hideCloud(); });
 })();

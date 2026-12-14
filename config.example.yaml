@@ -17,11 +17,11 @@ limits:
   hard_cap: 14                    # 推荐数量上限
 
 classify:
-  threshold: 0.5                  # 最高分低于此值进待定
+  threshold: 0.5                  # 中类置信度低于此值进待定
   body_chars: 3000                # 分类时送入正文的最大字数
 
 explain:
-  online: true                    # true 时联网查百度百科与 Bing
+  online: true                    # 启用词典与专业站点直查
   proxy: ""                       # 联网查询的代理，留空为直连
 
 # 兼容旧配置名；当前每个注释词在全文只标注首次出现的位置
@@ -58,7 +58,19 @@ backup:
 # namespace 与 slug 来自语雀库地址：https://www.yuque.com/<namespace>/<slug>
 # multiplier 为候选词倍率，可在网页上按库调整，范围 0.5 - 2.0。
 libraries:
-  - {name: 技术, namespace: your-namespace, slug: your-tech-repo, multiplier: 1.0}
-  - {name: 阅读, namespace: your-namespace, slug: your-reading-repo, multiplier: 1.0}
-  - {name: 生活, namespace: your-namespace, slug: your-life-repo, multiplier: 1.0}
-  - {name: 待定, namespace: your-namespace, slug: your-pending-repo, multiplier: 1.0}
+  - {name: 文史, namespace: your-namespace, slug: your-library-01, multiplier: 1.0}
+  - {name: 策论, namespace: your-namespace, slug: your-library-02, multiplier: 1.0}
+  - {name: 四方, namespace: your-namespace, slug: your-library-03, multiplier: 1.0}
+  - {name: 时评, namespace: your-namespace, slug: your-library-04, multiplier: 1.0}
+  - {name: 浪潮, namespace: your-namespace, slug: your-library-05, multiplier: 1.0}
+  - {name: 数理, namespace: your-namespace, slug: your-library-06, multiplier: 1.0}
+  - {name: 编程, namespace: your-namespace, slug: your-library-07, multiplier: 1.0}
+  - {name: 技法, namespace: your-namespace, slug: your-library-08, multiplier: 1.0}
+  - {name: 人物, namespace: your-namespace, slug: your-library-09, multiplier: 1.0}
+  - {name: 娱乐, namespace: your-namespace, slug: your-library-10, multiplier: 1.0}
+  - {name: 冗谈, namespace: your-namespace, slug: your-library-11, multiplier: 1.0}
+  - {name: 奇偶, namespace: your-namespace, slug: your-library-12, multiplier: 1.0}
+  - {name: 研学, namespace: your-namespace, slug: your-library-13, multiplier: 1.0}
+  - {name: 功利, namespace: your-namespace, slug: your-library-14, multiplier: 1.0}
+  - {name: 经营, namespace: your-namespace, slug: your-library-15, multiplier: 1.0}
+  - {name: 待定, namespace: your-namespace, slug: your-pending, multiplier: 1.0}

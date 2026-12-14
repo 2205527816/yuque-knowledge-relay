@@ -33,14 +33,14 @@ func TestAuthMiddlewareChallengesWithoutBasic(t *testing.T) {
 func TestBasicAuthCreatesCurrentSessionAndCSRFState(t *testing.T) {
 	db := testDB(t)
 	password := "BasicPassword123!"
-	if _, err := createUser(db, "redjohn", password, "admin"); err != nil {
+	if _, err := createUser(db, "sample_admin", password, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	called := false
 	handler := authMiddleware(db, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
 		user := currentUser(r)
-		if user == nil || user.Username != "redjohn" {
+		if user == nil || user.Username != "sample_admin" {
 			t.Fatalf("当前用户未注入: %+v", user)
 		}
 		if state := currentAuth(r); state == nil || state.CSRFToken == "" || state.CSRFHash == "" {
@@ -49,7 +49,7 @@ func TestBasicAuthCreatesCurrentSessionAndCSRFState(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.SetBasicAuth("redjohn", password)
+	req.SetBasicAuth("sample_admin", password)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent || !called {
@@ -62,10 +62,10 @@ func TestBasicAuthCreatesCurrentSessionAndCSRFState(t *testing.T) {
 }
 
 func TestBasicAuthCanUseSeparateEdgePassword(t *testing.T) {
-	t.Setenv("KB_BASIC_AUTH_USERNAME", "redjohn")
+	t.Setenv("KB_BASIC_AUTH_USERNAME", "sample_admin")
 	t.Setenv("KB_BASIC_AUTH_PASSWORD", "PopupPassword123!")
 	db := testDB(t)
-	if _, err := createUser(db, "redjohn", "AdminPassword123!", "admin"); err != nil {
+	if _, err := createUser(db, "sample_admin", "AdminPassword123!", "admin"); err != nil {
 		t.Fatal(err)
 	}
 	called := false
@@ -77,7 +77,7 @@ func TestBasicAuthCanUseSeparateEdgePassword(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	req := httptest.NewRequest(http.MethodGet, "/admin/settings", nil)
-	req.SetBasicAuth("redjohn", "PopupPassword123!")
+	req.SetBasicAuth("sample_admin", "PopupPassword123!")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent || !called {
@@ -87,9 +87,9 @@ func TestBasicAuthCanUseSeparateEdgePassword(t *testing.T) {
 
 func TestLegacyIngestKeyMapsToAdminOwner(t *testing.T) {
 	t.Setenv("KB_LEGACY_INGEST_KEY", "legacy-test-key")
-	t.Setenv("KB_LEGACY_INGEST_USER", "redjohn")
+	t.Setenv("KB_LEGACY_INGEST_USER", "sample_admin")
 	db := testDB(t)
-	user, err := createUser(db, "redjohn", "AdminPassword123!", "admin")
+	user, err := createUser(db, "sample_admin", "AdminPassword123!", "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestLegacyIngestKeyMapsToAdminOwner(t *testing.T) {
 func TestBasicAuthStateChangingRequestRequiresCSRF(t *testing.T) {
 	db := testDB(t)
 	password := "BasicPassword123!"
-	if _, err := createUser(db, "redjohn", password, "admin"); err != nil {
+	if _, err := createUser(db, "sample_admin", password, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	called := false
@@ -112,7 +112,7 @@ func TestBasicAuthStateChangingRequestRequiresCSRF(t *testing.T) {
 		called = true
 	}))
 	req := httptest.NewRequest(http.MethodPost, "/admin/settings", strings.NewReader(""))
-	req.SetBasicAuth("redjohn", password)
+	req.SetBasicAuth("sample_admin", password)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -158,5 +158,38 @@ func TestQueueSummaryScopesOwner(t *testing.T) {
 	summary := queueSummary(db, 1)
 	if summary.Total != 1 || summary.NextTitle != "用户一文章" {
 		t.Fatalf("队列统计未按 owner 隔离: %+v", summary)
+	}
+}
+
+func TestPublicAdminRecovery(t *testing.T) {
+	db := testDB(t)
+	for _, role := range []string{"admin", "user"} {
+		if _, err := createUser(db, "sample_"+role, "TestOnlyBefore123!", role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := resetUserPassword(db, "sample_admin", "TestOnlyAfter123!"); err != nil {
+		t.Fatal(err)
+	}
+	if err := resetUserPassword(db, "sample_user", "TestOnlyAfter123!"); err == nil {
+		t.Fatal("password recovery must not promote a user")
+	}
+	if err := resetUserPassword(db, "unknown", "TestOnlyAfter123!"); err == nil {
+		t.Fatal("expected missing account to be rejected")
+	}
+}
+
+func TestLegacyIngestRequiresExplicitOwner(t *testing.T) {
+	db := testDB(t)
+	if _, err := createUser(db, "sample_admin", "TestOnlyBefore123!", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KB_ADMIN_USERNAME", "sample_admin")
+	t.Setenv("KB_LEGACY_INGEST_USER", "")
+	t.Setenv("KB_LEGACY_INGEST_KEY", "fixture-only")
+	req := httptest.NewRequest(http.MethodPost, "/ingest/simpread", nil)
+	req.Header.Set("X-Ingest-Key", "fixture-only")
+	if _, ok := legacyIngestUser(db, req); ok {
+		t.Fatal("legacy webhook without an owner must be rejected")
 	}
 }

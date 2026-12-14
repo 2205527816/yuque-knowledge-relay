@@ -61,6 +61,8 @@ type pageData struct {
 	Batch               string
 	Done                bool
 	Writing             int
+	Supplements         int
+	QueueURL            string
 	PrevURL             string
 	NextURL             string
 	RetentionURLs       map[string]string
@@ -79,18 +81,19 @@ type pageData struct {
 	NewWebhookToken string
 
 	// 文档页专用
-	Doc         Document
-	Library     *Library
-	LibraryName string
-	HashShort   string
-	Terms       []viewTerm
-	Preview     template.HTML
-	Missing     []string
-	DocProgress docProgress
-	ScoreItems  []scoreItem
-	Conflict    bool
-	IconGroups  []iconGroup
-	Profile     string
+	Doc          Document
+	Library      *Library
+	YuqueLibrary *Library
+	LibraryName  string
+	HashShort    string
+	Terms        []viewTerm
+	Preview      template.HTML
+	Missing      []string
+	DocProgress  docProgress
+	ScoreItems   []scoreItem
+	Conflict     bool
+	IconGroups   []iconGroup
+	Profile      string
 }
 
 type progressSummary struct {
@@ -133,6 +136,7 @@ var templateFuncs = template.FuncMap{
 	"formatCount":    formatCount,
 	"queueCover":     queueCover,
 	"rowStatus":      rowStatus,
+	"reviewDocURL":   reviewDocURL,
 	"icon":           icon,
 	"libraryIcon":    libraryIcon,
 	"statusLabel":    func(s string) string { return pick(statusLabels, s) },
@@ -297,6 +301,27 @@ func parsePage(r *http.Request) (libID int64, q, retention string, page, perPage
 	return
 }
 
+// reviewQueue carries only known list filters from the queue into article actions.
+func reviewQueue(r *http.Request) (listFilter, string) {
+	libID, q, retention, page, perPage := parsePage(r)
+	status := queueStatus(r.URL.Query().Get("status"))
+	filter := listFilter{OwnerID: ownerID(r), OwnerSet: true, LibID: libID, Retention: retention, Query: q, Status: status, Limit: perPage}
+	return filter, keepQueueStatus(listURL(q, libID, retention, perPage, page), status)
+}
+
+func reviewDocURL(id int64, queue, action string) string {
+	path := "/docs/" + strconv.FormatInt(id, 10) + action
+	if _, query, ok := strings.Cut(queue, "?"); ok {
+		return path + "?" + query
+	}
+	return path
+}
+
+func reviewArticleURL(r *http.Request, id int64) string {
+	_, queue := reviewQueue(r)
+	return reviewDocURL(id, queue, "")
+}
+
 func indexHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		failOverdue(db, cfg)
@@ -351,6 +376,8 @@ func indexHandler(db *sql.DB) http.HandlerFunc {
 			Batch:         r.URL.Query().Get("batch"),
 			Done:          r.URL.Query().Get("done") != "",
 			Writing:       pendingWriteCountForOwner(db, currentOwner),
+			Supplements:   supplementCountForOwner(db, currentOwner),
+			QueueURL:      filteredURL(retention, page),
 			RetentionURLs: retentionURLs,
 			PageSizes:     []int{10, 20, 50, 100},
 			HasFilter:     q != "" || libID > 0 || retention != "active" || status != "",
@@ -401,13 +428,10 @@ func main() {
 	checkYuque := flag.Bool("check-yuque", false, "用当前配置读一次语雀目录，验证通道可用")
 	reflowDoc := flag.Int64("reflow-doc", 0, "重排指定文档的正文换行（HTML 导入的旧文章）")
 	reflowForce := flag.Bool("reflow-force", false, "配合 -reflow-doc：真正写入（默认只 dry-run）")
-	resetPasswordUser := flag.String("reset-password-user", "", "从标准输入读取密码并重置指定用户")
+	resetPasswordUser := flag.String("reset-password-user", "", "从标准输入读取密码并重置指定管理员")
 	flag.Parse()
 	rootDir = *root
 	if *resetPasswordUser != "" {
-		if *resetPasswordUser != "redjohn" {
-			log.Fatalf("密码重置只允许目标账户 redjohn")
-		}
 		raw, err := io.ReadAll(os.Stdin)
 		if err != nil {
 			log.Fatalf("读取密码失败: %v", err)
@@ -465,11 +489,15 @@ func main() {
 		if client == nil {
 			log.Fatal("未配置语雀凭据")
 		}
-		nodes, err := client.GetTOC("lllhq", "pahott")
+		if len(c.Libraries) == 0 || c.Libraries[0].Namespace == "" || c.Libraries[0].Slug == "" {
+			log.Fatal("请先配置第一个语雀库的 namespace 和 slug")
+		}
+		library := c.Libraries[0]
+		nodes, err := client.GetTOC(library.Namespace, library.Slug)
 		if err != nil {
 			log.Fatalf("语雀读目录失败: %v", err)
 		}
-		log.Printf("语雀通道 OK，编程目录 %d 条", len(nodes))
+		log.Printf("语雀通道 OK，%s 目录 %d 条", library.Name, len(nodes))
 		return
 	}
 	if *checkDB != "" {
@@ -484,6 +512,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("读 config.yaml 失败: %v", err)
 	}
+	for _, dir := range []string{filepath.Dir(dbPath()), inboxDir(), archiveDir()} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			log.Fatalf("创建运行目录失败: %v", err)
+		}
+	}
 	db, err := openDB(dbPath())
 	if err != nil {
 		log.Fatalf("打开数据库失败: %v", err)
@@ -491,6 +524,9 @@ func main() {
 	defer db.Close()
 	if err := initDB(db); err != nil {
 		log.Fatalf("初始化数据库失败: %v", err)
+	}
+	if err := bootstrapLibraries(db, cfg); err != nil {
+		log.Fatalf("初始化知识库失败: %v", err)
 	}
 	if err := ensureBootstrapAdmin(db); err != nil {
 		log.Fatalf("初始化账户失败: %v", err)
@@ -506,6 +542,7 @@ func main() {
 	}
 
 	startWriteWorker(db, cfg)
+	startTermSupplementWorker(db)
 	mux := http.NewServeMux()
 	mux.Handle("GET /login", loginChallengeHandler())
 	mux.Handle("POST /logout", logoutHandler(db))
@@ -515,6 +552,7 @@ func main() {
 	mux.Handle("POST /account/webhook-token/{token_id}/revoke", accountTokenRevokeHandler(db))
 	mux.Handle("GET /admin/settings", adminSettingsHandler(db))
 	mux.Handle("POST /admin/settings", adminSettingsSaveHandler(db))
+	mux.Handle("POST /admin/settings/test", adminSettingsTestHandler(db))
 	mux.Handle("GET /admin/users", adminUsersHandler(db))
 	mux.Handle("POST /admin/users", adminUserCreateHandler(db))
 	mux.Handle("POST /admin/users/{user_id}/password", adminUserResetHandler(db))
@@ -524,18 +562,19 @@ func main() {
 	}))
 	mux.Handle("GET /", indexHandler(db))
 	mux.Handle("GET /docs/{id}", docHandler(db))
-	mux.Handle("POST /docs/{id}/save", saveHandler(db))
+	mux.Handle("POST /docs/{id}/save", reviewAction(db, saveHandler(db)))
 	mux.Handle("POST /docs/{id}/preview", previewHandler(db, cfg))
-	mux.Handle("POST /docs/{id}/terms/{termid}/regenerate", regenerateHandler(db, cfg))
-	mux.Handle("POST /docs/{id}/terms/add", addTermHandler(db, cfg))
-	mux.Handle("POST /docs/{id}/terms/double", doubleTermsHandler(db, cfg))
+	mux.Handle("POST /docs/{id}/terms/{termid}/extension", reviewAction(db, extensionHandler(db)))
+	mux.Handle("POST /docs/{id}/terms/{termid}/regenerate", reviewAction(db, regenerateHandler(db, cfg)))
+	mux.Handle("POST /docs/{id}/terms/add", reviewAction(db, addTermHandler(db, cfg)))
+	mux.Handle("POST /docs/{id}/terms/double", reviewAction(db, doubleTermsHandler(db)))
 	mux.Handle("POST /libraries/{id}", librarySettingsHandler(db))
 	mux.Handle("GET /libraries/{id}/profile", profilePageHandler(db))
 	mux.Handle("POST /libraries/{id}/profile", profileSaveHandler(db))
-	mux.Handle("POST /docs/{id}/write", writeHandler(db, cfg))
-	mux.Handle("POST /docs/{id}/retry", retryHandler(db, cfg))
-	mux.Handle("POST /docs/{id}/retention", retentionHandler(db))
-	mux.Handle("POST /docs/{id}/library", libraryHandler(db, cfg))
+	mux.Handle("POST /docs/{id}/write", reviewAction(db, writeHandler(db, cfg)))
+	mux.Handle("POST /docs/{id}/retry", reviewAction(db, retryHandler(db, cfg)))
+	mux.Handle("POST /docs/{id}/retention", reviewAction(db, retentionHandler(db)))
+	mux.Handle("POST /docs/{id}/library", reviewAction(db, libraryHandler(db, cfg)))
 	mux.Handle("POST /docs/batch", batchHandler(db, cfg))
 	mux.Handle("POST /upload", uploadHandler(db, cfg))
 	mux.Handle("POST /scan", scanHandler(db, cfg))

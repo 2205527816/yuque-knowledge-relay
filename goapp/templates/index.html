@@ -20,7 +20,7 @@
       <span class="head-count"><strong>{{.Total}}</strong> 篇</span>
     </div>
   </header>
-  <section id="batch-progress" class="task-region" data-batch="{{.Batch}}" data-writing="{{.Writing}}" {{if not .Batch}}hidden{{end}} aria-label="处理进度">
+  <section id="batch-progress" class="task-region" data-batch="{{.Batch}}" data-writing="{{.Writing}}" data-supplements="{{.Supplements}}" {{if not (or .Batch .Writing .Supplements)}}hidden{{end}} aria-label="处理进度">
     <div class="task-head"><strong id="batch-title">文章处理进度</strong><span id="batch-meta" class="task-counter"></span></div>
     <progress class="queue-progress" id="batch-bar" max="100" value="0" aria-labelledby="batch-title"></progress>
     <div class="task-bottom"><span id="batch-detail" role="status">正在读取进度…</span><button type="button" id="dismiss-progress" class="text-button" hidden>收起</button></div>
@@ -114,7 +114,8 @@
             </div>
           </div>
           <div class="row-copy">
-            <h2><a class="article-title" href="/docs/{{.ID}}">{{.Title}}</a></h2>
+            <h2><a class="article-title" href="{{reviewDocURL .ID $.QueueURL ""}}">{{.Title}}</a></h2>
+            {{if eq .SupplementState "queued"}}<p class="row-status">倍增中</p>{{else if eq .SupplementState "failed"}}<p class="row-status failed">倍增失败</p>{{end}}
             {{if .Error.Valid}}<p class="article-error">{{.Error.String}}</p>{{end}}
           </div>
         </div>
